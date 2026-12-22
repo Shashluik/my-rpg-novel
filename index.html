@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Нелинейная RPG визуальная новелла</title>
+<style>
+:root{
+  --bg:#0b0d12; --panel:#12151c; --panel-2:#171b24; --border:#262c38;
+  --text:#e6e9ef; --muted:#8b93a7; --accent:#7c5cff; --accent-2:#00d4aa;
+  --danger:#ff5c7a; --good:#3ddc84; --warn:#ffb020; --radius:14px;
+  --shadow:0 10px 30px rgba(0,0,0,.45); font-size:16px;
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:radial-gradient(1200px 800px at 70% -10%, #1a1f2e 0%, var(--bg) 55%);
+  color:var(--text);font-family:"Segoe UI",system-ui,-apple-system,Roboto,Arial,sans-serif;overflow:hidden}
+button,input,textarea,select{font-family:inherit}
+button{cursor:pointer}
+#app{position:fixed;inset:0;display:flex;flex-direction:column}
+.topbar{display:flex;align-items:center;gap:10px;padding:8px 14px;
+  background:linear-gradient(180deg,rgba(23,27,36,.98),rgba(18,21,28,.92));
+  border-bottom:1px solid var(--border);z-index:40;flex:0 0 auto}
+.topbar .logo{font-weight:800;letter-spacing:.4px;
+  background:linear-gradient(90deg,var(--accent),var(--accent-2));
+  -webkit-background-clip:text;background-clip:text;color:transparent;font-size:18px;white-space:nowrap}
+.topbar .spacer{flex:1}
+.btn{border:1px solid var(--border);background:var(--panel-2);color:var(--text);
+  padding:8px 12px;border-radius:10px;font-size:13px;font-weight:600;transition:.15s;white-space:nowrap}
+.btn:hover{border-color:var(--accent);background:#1d2230}
+.btn.primary{background:linear-gradient(135deg,var(--accent),#5a3cff);border-color:transparent}
+.btn.primary:hover{filter:brightness(1.12)}
+.btn.ghost{background:transparent}
+.btn.small{padding:5px 9px;font-size:12px;border-radius:8px}
+.btn.big{padding:14px 28px;font-size:15px;border-radius:12px;font-weight:700}
+.btn.danger{border-color:#5a2634;color:#ff9db0}
+.btn.danger:hover{background:#2a151d;border-color:var(--danger)}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.user-area{display:flex;gap:8px;align-items:center;margin-left:6px}
+.user-chip{font-size:13px;font-weight:700;color:var(--accent-2);display:flex;gap:6px;
+  align-items:center;padding:6px 10px;border:1px solid var(--border);border-radius:10px;
+  background:var(--panel-2);max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer}
+.user-chip:hover{border-color:var(--accent)}
+.user-chip img{width:22px;height:22px;border-radius:50%;object-fit:cover}
+.user-chip .trial{color:var(--warn);border-color:var(--warn)}
+#screens{position:relative;flex:1;min-height:0}
+.screen{position:absolute;inset:0;display:flex;flex-direction:column;opacity:0;visibility:hidden;
+  pointer-events:none;transition:opacity .3s ease,visibility .3s ease;overflow:hidden}
+.screen.active{opacity:1;visibility:visible;pointer-events:auto}
+
+/* TITLE */
+#titleScreen{flex-direction:row;align-items:center;justify-content:center;padding:20px}
+.title-bg{position:absolute;inset:-40px;background-size:cover;background-position:center;
+  filter:blur(24px) brightness(.35) saturate(1.15);transform:scale(1.1);transition:background-image .6s ease}
+.title-overlay{position:absolute;inset:0;background:radial-gradient(ellipse at center,rgba(5,7,11,.2) 20%,rgba(5,7,11,.9) 100%);pointer-events:none}
+.title-content{position:relative;z-index:2;width:100%;max-width:640px;display:flex;align-items:center;justify-content:center}
+.title-card{width:100%;background:rgba(18,21,28,.85);backdrop-filter:blur(18px);border:1px solid var(--border);
+  border-radius:22px;padding:36px 40px;box-shadow:0 20px 60px rgba(0,0,0,.6);text-align:center;
+  animation:titleCardIn .6s cubic-bezier(.2,.9,.3,1.05) both}
+@keyframes titleCardIn{from{opacity:0;transform:translateY(24px) scale(.96)}to{opacity:1;transform:none}}
+.title-author{font-size:12px;color:var(--muted);letter-spacing:.6px;text-transform:uppercase;margin-bottom:12px;font-weight:700}
+.title-name{margin:0 0 20px;font-size:38px;font-weight:900;line-height:1.15;
+  background:linear-gradient(135deg,#fff 20%,var(--accent) 65%,var(--accent-2));
+  -webkit-background-clip:text;background-clip:text;color:transparent;word-break:break-word}
+.title-desc{color:var(--text);opacity:.9;font-size:15px;line-height:1.6;margin:0 0 26px;white-space:pre-wrap;max-width:520px;margin-left:auto;margin-right:auto}
+.title-stats{display:flex;gap:22px;justify-content:center;align-items:center;margin-bottom:16px;flex-wrap:wrap;min-height:24px}
+.title-stat{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--muted);font-weight:600}
+.title-stat .stars{display:inline-flex;gap:2px;font-size:18px;line-height:1}
+.title-stat .star-wrap{position:relative;display:inline-block;width:1em;height:1em}
+.title-stat .star-wrap>span{position:absolute;left:0;top:0;line-height:1;font-size:1em}
+.title-stat .star-bg{color:#39404f}
+.title-stat .star-fill{color:var(--warn);overflow:hidden;white-space:nowrap}
+.title-stat .num{color:var(--text);font-weight:800;font-size:15px}
+.title-stat .eye{font-size:16px;line-height:1}
+.pub-badge{font-size:11px;font-weight:700;color:var(--accent-2);border:1px solid var(--accent-2);padding:1px 6px;border-radius:6px;margin-left:6px}
+.title-rate{display:flex;flex-direction:column;align-items:center;gap:6px;margin:0 0 22px;min-height:52px}
+.rate-stars{display:inline-flex;gap:4px}
+.rate-star{background:none;border:none;font-size:26px;line-height:1;color:#39404f;cursor:pointer;padding:0 2px;transition:color .15s,transform .15s}
+.rate-star:hover{transform:scale(1.15)}
+.rate-star.filled{color:var(--warn)}
+.rate-hint{font-size:12px;color:var(--muted);text-align:center;max-width:420px}
+.title-actions{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+
+/* AUTH / PROFILE */
+#authScreen,#profileScreen{align-items:center;justify-content:center;padding:20px;overflow-y:auto}
+.auth-wrap{width:100%;max-width:460px}
+.auth-card{background:var(--panel);border:1px solid var(--border);border-radius:var(--radius);padding:24px;box-shadow:var(--shadow);animation:cardIn .35s ease both}
+.auth-reason{background:rgba(124,92,255,.12);border:1px solid var(--accent);color:var(--text);padding:10px 12px;border-radius:10px;font-size:13px;margin-bottom:14px;line-height:1.5}
+.auth-tabs{display:flex;gap:8px;margin-bottom:18px}
+.auth-tab{flex:1;padding:10px;border-radius:10px;background:var(--panel-2);border:1px solid var(--border);color:var(--muted);font-size:14px;font-weight:700;transition:.15s}
+.auth-tab:hover{border-color:var(--accent);color:var(--text)}
+.auth-tab.active{background:#1d2230;border-color:var(--accent);color:var(--text)}
+.auth-error{color:var(--danger);font-size:13px;min-height:18px;margin:4px 0 10px;font-weight:600}
+.auth-note{font-size:12px;color:var(--muted);margin-top:14px;text-align:center;line-height:1.5}
+#authSubmit{width:100%}
+.pass-wrap{position:relative;display:flex;align-items:center}
+.pass-wrap input{padding-right:40px!important}
+.eye-btn{position:absolute;right:6px;top:50%;transform:translateY(-50%);background:none;border:none;color:var(--muted);font-size:16px;padding:4px 6px;border-radius:6px}
+.eye-btn:hover{color:var(--text);background:#1d2230}
+.profile-avatar-wrap{display:flex;gap:12px;align-items:center;margin-bottom:14px}
+.profile-avatar-wrap img{width:64px;height:64px;border-radius:50%;object-fit:cover;border:2px solid var(--border);background:#0d1017}
+.genre-checks{display:flex;gap:8px;flex-wrap:wrap}
+.genre-checks label{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--text);background:var(--panel-2);border:1px solid var(--border);padding:6px 10px;border-radius:8px;cursor:pointer}
+.genre-checks input{accent-color:var(--accent)}
+
+/* PLAYER */
+#playerScreen{flex-direction:column}
+#rpgBar{display:flex;gap:8px;flex-wrap:wrap;padding:10px 14px;background:rgba(11,13,18,.72);border-bottom:1px solid var(--border);backdrop-filter:blur(6px);z-index:20;flex:0 0 auto}
+.stat{display:flex;align-items:center;gap:8px;background:var(--panel-2);border:1px solid var(--border);border-radius:10px;padding:6px 10px;min-width:120px}
+.stat .stat-name{font-size:12px;color:var(--muted);font-weight:600}
+.stat .stat-val{font-size:14px;font-weight:800;color:var(--accent-2);display:inline-block}
+.stat .stat-bar{width:56px;height:6px;border-radius:4px;background:#0a0c11;overflow:hidden;border:1px solid #222836}
+.stat .stat-bar>i{display:block;height:100%;background:linear-gradient(90deg,var(--accent),var(--accent-2));transition:width .45s cubic-bezier(.2,.8,.3,1)}
+.stat.flash-up{animation:flashUp .6s ease}
+.stat.flash-down{animation:flashDown .6s ease}
+@keyframes flashUp{0%{box-shadow:0 0 0 0 rgba(61,220,132,.7)}100%{box-shadow:0 0 0 12px rgba(61,220,132,0)}}
+@keyframes flashDown{0%{box-shadow:0 0 0 0 rgba(255,92,122,.7)}100%{box-shadow:0 0 0 12px rgba(255,92,122,0)}}
+.stat-val.pulse{animation:pulse .55s ease}
+@keyframes pulse{0%{transform:scale(1)}45%{transform:scale(1.28)}100%{transform:scale(1)}}
+#stage{position:relative;flex:1;min-height:0;overflow:hidden;background:#05070b}
+.bg-layer{position:absolute;inset:0;background-size:cover;background-position:center;opacity:0;transition:opacity .8s ease;will-change:opacity}
+.bg-layer.active{opacity:1}
+.bg-layer::after{content:"";position:absolute;inset:0;background:radial-gradient(ellipse at center,transparent 30%,rgba(0,0,0,.55) 100%);pointer-events:none}
+#portraitLayer{position:absolute;inset:0;display:flex;align-items:flex-end;justify-content:center;pointer-events:none}
+#portrait{max-height:82%;max-width:60%;object-fit:contain;filter:drop-shadow(0 18px 40px rgba(0,0,0,.6));transition:opacity .5s ease,transform .5s ease;opacity:0;transform:translateY(16px) scale(.98)}
+#portrait.visible{opacity:1;transform:translateY(0) scale(1)}
+#dialogueWrap{position:relative;z-index:15;padding:0 14px 14px;flex:0 0 auto;background:linear-gradient(180deg,transparent,rgba(5,7,11,.86) 40%)}
+#sceneTitle{font-size:12px;letter-spacing:.5px;color:var(--muted);text-transform:uppercase;margin:0 0 6px 4px;font-weight:700}
+#dialogBox{background:linear-gradient(180deg,rgba(23,27,36,.97),rgba(15,18,25,.97));border:1px solid var(--border);border-radius:var(--radius);box-shadow:var(--shadow);padding:16px 18px;min-height:120px;animation:dialogBoxIn .45s ease both}
+@keyframes dialogBoxIn{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+#speaker{font-size:13px;font-weight:800;color:var(--accent);margin-bottom:6px;letter-spacing:.3px}
+#dialogText{font-size:16px;line-height:1.6;color:var(--text);white-space:pre-wrap;min-height:60px;animation:dialogTextIn .5s ease both}
+@keyframes dialogTextIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+#choices{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}
+@media(max-width:760px){#choices{grid-template-columns:1fr}}
+.choice{text-align:left;background:var(--panel-2);border:1px solid var(--border);color:var(--text);border-radius:11px;padding:11px 13px;font-size:14px;line-height:1.35;transition:border-color .15s,background .15s,transform .15s;display:flex;flex-direction:column;gap:4px;animation:choiceIn .4s cubic-bezier(.2,.8,.3,1) both}
+@keyframes choiceIn{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
+.choice:hover{border-color:var(--accent);background:#1d2230;transform:translateY(-1px)}
+.choice .choice-meta{font-size:11px;color:var(--muted);display:flex;gap:8px;flex-wrap:wrap}
+.choice .req{color:var(--warn)}
+.choice.locked{opacity:.45;cursor:not-allowed;border-style:dashed}
+.choice.locked:hover{transform:none;border-color:var(--border);background:var(--panel-2)}
+.choice .delta-up{color:var(--good)}
+.choice .delta-down{color:var(--danger)}
+#endBanner{position:absolute;inset:0;z-index:30;display:flex;align-items:center;justify-content:center;background:rgba(5,7,11,.82);backdrop-filter:blur(4px);opacity:0;visibility:hidden;pointer-events:none;transition:opacity .45s ease,visibility .45s ease}
+#endBanner.show{opacity:1;visibility:visible;pointer-events:auto}
+.end-card{background:var(--panel);border:1px solid var(--border);border-radius:18px;padding:28px 34px;text-align:center;box-shadow:var(--shadow);max-width:520px;transform:translateY(18px) scale(.96);transition:transform .5s cubic-bezier(.2,.9,.3,1.15)}
+#endBanner.show .end-card{transform:none}
+.end-card h2{margin:0 0 8px;font-size:26px}
+.end-card p{color:var(--muted);margin:0 0 18px;line-height:1.5}
+.end-card.good h2{color:var(--good)}
+.end-card.bad h2{color:var(--danger)}
+.end-card.secret h2{color:var(--warn)}
+.end-card.neutral h2{color:var(--accent-2)}
+
+/* AUTHOR */
+#authorScreen{flex-direction:row}
+.author-side{width:280px;flex:0 0 280px;background:var(--panel);border-right:1px solid var(--border);display:flex;flex-direction:column;min-height:0}
+.author-side .side-head{padding:12px;border-bottom:1px solid var(--border);display:flex;gap:8px;flex-wrap:wrap}
+.author-side .side-list{flex:1;overflow-y:auto;padding:8px;display:flex;flex-direction:column;gap:6px}
+.scene-item{border:1px solid var(--border);background:var(--panel-2);border-radius:10px;padding:9px 10px;font-size:13px;display:flex;flex-direction:column;gap:3px;transition:border-color .15s,background .15s,transform .15s}
+.scene-item:hover{border-color:var(--accent);transform:translateX(2px)}
+.scene-item.active{border-color:var(--accent);background:#1d2230}
+.scene-item .si-title{font-weight:700}
+.scene-item .si-sub{font-size:11px;color:var(--muted)}
+.scene-item .si-tags{display:flex;gap:5px;flex-wrap:wrap;margin-top:2px}
+.tag{font-size:10px;padding:2px 6px;border-radius:6px;background:#0d1017;border:1px solid var(--border);color:var(--muted)}
+.tag.end-good{color:var(--good);border-color:#1e4a33}
+.tag.end-bad{color:var(--danger);border-color:#5a2634}
+.tag.end-secret{color:var(--warn);border-color:#5a4520}
+.tag.end-neutral{color:var(--accent-2);border-color:#1e4a45}
+.author-main{flex:1;min-width:0;overflow-y:auto;padding:16px 20px 60px}
+.author-main h2{margin:0 0 4px;font-size:20px}
+.author-main .hint{color:var(--muted);font-size:13px;margin:0 0 16px}
+.field{margin-bottom:12px}
+.field label{display:block;font-size:12px;font-weight:700;color:var(--muted);margin-bottom:5px;text-transform:uppercase;letter-spacing:.4px}
+.field input[type=text],.field input[type=number],.field input[type=password],.field textarea,.field select{width:100%;background:#0d1017;border:1px solid var(--border);color:var(--text);border-radius:10px;padding:9px 11px;font-size:14px;outline:none;transition:border-color .15s,box-shadow .15s}
+.field textarea{min-height:90px;resize:vertical;line-height:1.5}
+.field input:focus,.field textarea:focus,.field select:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(124,92,255,.15)}
+.row{display:flex;gap:10px;flex-wrap:wrap}
+.row>*{flex:1;min-width:140px}
+.card{background:var(--panel);border:1px solid var(--border);border-radius:var(--radius);padding:14px;margin-bottom:14px;animation:cardIn .35s ease both}
+@keyframes cardIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.card h3{margin:0 0 10px;font-size:15px;display:flex;align-items:center;gap:8px}
+.card h3 .num{width:22px;height:22px;border-radius:7px;background:linear-gradient(135deg,var(--accent),var(--accent-2));color:#fff;font-size:12px;display:inline-flex;align-items:center;justify-content:center}
+.choice-edit{border:1px solid var(--border);border-radius:11px;padding:10px;margin-bottom:10px;background:var(--panel-2)}
+.choice-edit .ce-head{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+.choice-edit .ce-head .ce-title{font-size:13px;font-weight:700;flex:1}
+.delta-row{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.delta-chip{display:flex;align-items:center;gap:4px;background:#0d1017;border:1px solid var(--border);border-radius:8px;padding:3px 6px;font-size:12px}
+.delta-chip input{width:46px;background:transparent;border:none;color:var(--text);font-size:12px;text-align:center;outline:none}
+.delta-chip span{color:var(--muted);font-size:11px}
+.chk{display:flex;align-items:center;gap:7px;font-size:13px;color:var(--muted);margin-top:8px}
+.chk input{accent-color:var(--accent);width:16px;height:16px}
+.trial-banner{background:linear-gradient(135deg,rgba(255,176,32,.15),rgba(255,176,32,.06));border:1px solid rgba(255,176,32,.5);color:var(--warn);padding:10px 14px;border-radius:10px;font-size:13px;margin-bottom:14px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;animation:cardIn .35s ease both}
+.trial-banner b{color:var(--warn)}
+.custom-image-block{border:1px solid var(--border);border-radius:10px;padding:10px;background:var(--panel-2);margin-bottom:12px}
+.custom-image-block h4{margin:0 0 8px;font-size:13px;display:flex;align-items:center;gap:6px}
+.custom-preview{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.custom-preview img{border-radius:6px;border:1px solid var(--border);width:100px;height:70px;object-fit:contain;background:#0a0c11}
+.custom-info{flex:1;min-width:160px}
+.custom-name{font-size:12px;font-weight:700;color:var(--good);margin-bottom:6px;word-break:break-word}
+.custom-actions{display:flex;gap:6px;flex-wrap:wrap}
+
+/* GEN */
+#genScreen{flex-direction:column;overflow-y:auto;padding:20px;align-items:center}
+.gen-wrap{width:100%;max-width:820px}
+.gen-steps{display:flex;gap:6px;margin-bottom:18px;flex-wrap:wrap}
+.gen-step{flex:1;min-width:90px;padding:8px 6px;border-radius:10px;background:var(--panel);border:1px solid var(--border);font-size:11px;text-align:center;color:var(--muted);font-weight:700;transition:border-color .2s,color .2s,background .2s}
+.gen-step.done{border-color:var(--accent-2);color:var(--accent-2)}
+.gen-step.current{border-color:var(--accent);color:var(--text);background:#1d2230}
+.gen-card{background:var(--panel);border:1px solid var(--border);border-radius:var(--radius);padding:20px;box-shadow:var(--shadow);animation:cardIn .35s ease both}
+.gen-card h2{margin:0 0 6px;font-size:20px}
+.gen-card .g-hint{color:var(--muted);font-size:13px;margin:0 0 16px}
+.gen-opts{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin-bottom:16px}
+.gen-opt{background:var(--panel-2);border:1px solid var(--border);border-radius:11px;padding:12px;font-size:13px;color:var(--text);text-align:center;transition:border-color .15s,background .15s,transform .15s;animation:choiceIn .35s ease both}
+.gen-opt:hover{border-color:var(--accent);transform:translateY(-2px)}
+.gen-opt.selected{border-color:var(--accent);background:#1d2230;box-shadow:0 0 0 2px rgba(124,92,255,.25)}
+.gen-opt.gen-custom{border-style:dashed;color:var(--accent-2)}
+.gen-nav{display:flex;gap:10px;justify-content:space-between;margin-top:18px}
+#genLog{font-family:ui-monospace,Consolas,monospace;font-size:12px;line-height:1.6;background:#0d1017;border:1px solid var(--border);border-radius:11px;padding:12px;max-height:220px;overflow-y:auto;white-space:pre-wrap;color:var(--muted);margin-top:14px}
+#genLog .ok{color:var(--good)}
+#genLog .err{color:var(--danger)}
+#genLog .warn{color:var(--warn)}
+
+/* LIBRARY */
+#libraryScreen{flex-direction:column;overflow-y:auto;padding:20px;align-items:center}
+.library-wrap{width:100%;max-width:920px}
+.library-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+.library-head h2{margin:0;font-size:22px}
+.library-actions{display:flex;gap:8px;flex-wrap:wrap}
+.lib-tabs{display:flex;gap:8px;margin-bottom:14px}
+.lib-tab{padding:8px 14px;border-radius:10px;background:var(--panel-2);border:1px solid var(--border);color:var(--muted);font-weight:700;font-size:13px;transition:.15s}
+.lib-tab:hover{border-color:var(--accent);color:var(--text)}
+.lib-tab.active{background:#1d2230;border-color:var(--accent);color:var(--text)}
+.library-list{display:flex;flex-direction:column;gap:10px}
+.lib-card{display:flex;align-items:center;gap:14px;background:var(--panel);border:1px solid var(--border);border-radius:var(--radius);padding:14px 16px;transition:border-color .2s,transform .2s,background .2s;animation:cardIn .35s ease both}
+.lib-card:hover{border-color:var(--accent);transform:translateY(-2px)}
+.lib-card.current{border-color:var(--accent-2);box-shadow:0 0 0 2px rgba(0,212,170,.15)}
+.lib-info{flex:1;min-width:0}
+.lib-title{font-size:16px;font-weight:800;margin-bottom:4px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.lib-current-badge{font-size:10px;font-weight:700;text-transform:uppercase;color:var(--accent-2);border:1px solid var(--accent-2);padding:1px 6px;border-radius:6px}
+.lib-pub-badge{font-size:10px;font-weight:700;color:var(--accent-2);border:1px solid var(--accent-2);padding:1px 6px;border-radius:6px}
+.lib-sub{font-size:12px;color:var(--muted);line-height:1.6}
+.lib-sub .lib-rating{color:var(--warn);font-weight:700}
+.lib-sub .lib-plays{color:var(--text);font-weight:700}
+.lib-desc{font-size:12px;color:var(--muted);margin-top:4px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;opacity:.8}
+.lib-actions{display:flex;gap:6px;flex-wrap:wrap}
+@media(max-width:640px){.lib-card{flex-direction:column;align-items:stretch}.lib-actions{justify-content:flex-end}}
+.hidden{display:none!important}
+::-webkit-scrollbar{width:9px;height:9px}
+::-webkit-scrollbar-track{background:#0a0c11}
+::-webkit-scrollbar-thumb{background:#2a3142;border-radius:6px}
+::-webkit-scrollbar-thumb:hover{background:#3a4458}
+.toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%) translateY(20px);background:var(--panel-2);border:1px solid var(--accent);padding:11px 18px;border-radius:11px;font-size:13px;font-weight:600;opacity:0;transition:.3s;z-index:999;pointer-events:none;box-shadow:var(--shadow);max-width:90vw;text-align:center}
+.toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+</style>
+</head>
+<body>
+<div id="app">
+  <div class="topbar">
+    <div class="logo">⬥ RPG NOVEL STUDIO</div>
+    <div class="spacer"></div>
+    <button class="btn" id="navPlayer">▶ Плеер</button>
+    <button class="btn" id="navAuthor">✎ Автор</button>
+    <button class="btn" id="navLibrary">📚 Библиотека</button>
+    <button class="btn" id="navGen">✦ ИИ-генератор</button>
+    <div class="user-area" id="userArea"></div>
+  </div>
+
+  <div id="screens">
+    <!-- TITLE -->
+    <div class="screen" id="titleScreen">
+      <div id="titleBg" class="title-bg"></div>
+      <div class="title-overlay"></div>
+      <div class="title-content">
+        <div class="title-card">
+          <div class="title-author" id="titleAuthor"></div>
+          <h1 class="title-name" id="titleName">Без названия</h1>
+          <p class="title-desc" id="titleDesc"></p>
+          <div class="title-stats">
+            <div class="title-stat" id="titleRating"></div>
+            <div class="title-stat" id="titlePlays"></div>
+          </div>
+          <div class="title-rate" id="titleRate"></div>
+          <div class="title-actions">
+            <button class="btn primary big" id="titleStart">▶ Начать историю</button>
+            <button class="btn ghost" id="titleBack">← В библиотеку</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- AUTH -->
+    <div class="screen" id="authScreen">
+      <div class="auth-wrap">
+        <div class="auth-card">
+          <div class="auth-reason hidden" id="authReason"></div>
+          <div class="auth-tabs">
+            <button class="auth-tab active" data-auth-tab="login" type="button">Вход</button>
+            <button class="auth-tab" data-auth-tab="register" type="button">Регистрация</button>
+          </div>
+          <form id="authForm" autocomplete="off">
+            <div class="field"><label>Логин</label>
+              <input type="text" id="authLogin" placeholder="Ваш логин" maxlength="32"></div>
+            <div class="field"><label>Пароль</label>
+              <div class="pass-wrap">
+                <input type="password" id="authPass" placeholder="••••••" maxlength="64">
+                <button class="eye-btn" data-eye="authPass" type="button">👁</button>
+              </div></div>
+            <div class="field hidden" id="authPass2Wrap"><label>Повторите пароль</label>
+              <div class="pass-wrap">
+                <input type="password" id="authPass2" placeholder="••••••" maxlength="64">
+                <button class="eye-btn" data-eye="authPass2" type="button">👁</button>
+              </div></div>
+            <div class="auth-error" id="authError"></div>
+            <button class="btn primary big" id="authSubmit" type="submit">Войти</button>
+          </form>
+          <div class="auth-note">Логин и пароль хранятся только в вашем браузере. Это локальный прототип.</div>
+          <div style="text-align:center;margin-top:14px">
+            <button class="btn ghost small" id="authClose" type="button">← Назад</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- PROFILE -->
+    <div class="screen" id="profileScreen">
+      <div class="auth-wrap">
+        <div class="auth-card">
+          <h2 style="margin:0 0 16px">Профиль</h2>
+          <div class="profile-avatar-wrap">
+            <img id="profileAvatar" alt="">
+            <div>
+              <button class="btn small" id="profileAvatarBtn" type="button">Сменить аватар</button>
+              <input type="file" id="profileAvatarFile" accept="image/*" class="hidden">
+            </div>
+          </div>
+          <div class="field"><label>Имя пользователя (логин)</label>
+            <input type="text" id="profileLogin" maxlength="32"></div>
+          <div class="field"><label>Новый пароль (пусто — не менять)</label>
+            <div class="pass-wrap">
+              <input type="password" id="profilePass" maxlength="64">
+              <button class="eye-btn" data-eye="profilePass" type="button">👁</button>
+            </div></div>
+          <div class="field"><label>Повторите новый пароль</label>
+            <div class="pass-wrap">
+              <input type="password" id="profilePass2" maxlength="64">
+              <button class="eye-btn" data-eye="profilePass2" type="button">👁</button>
+            </div></div>
+          <div class="field"><label>Предпочтения в жанрах</label>
+            <div id="profileGenres" class="genre-checks"></div></div>
+          <div class="auth-error" id="profileError"></div>
+          <div style="display:flex;gap:8px">
+            <button class="btn primary" id="profileSave" type="button">Сохранить</button>
+            <button class="btn" id="profileClose" type="button">Закрыть</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- PLAYER -->
+    <div class="screen active" id="playerScreen">
+      <div id="rpgBar"></div>
+      <div id="stage">
+        <div id="bgLayerA" class="bg-layer"></div>
+        <div id="bgLayerB" class="bg-layer"></div>
+        <div id="portraitLayer"><img id="portrait" alt=""></div>
+        <div id="endBanner">
+          <div class="end-card" id="endCard">
+            <h2 id="endTitle">Концовка</h2>
+            <p id="endDesc"></p>
+            <button class="btn primary" id="btnRestart">🏠 На главный экран</button>
+          </div>
+        </div>
+      </div>
+      <div id="dialogueWrap">
+        <div id="sceneTitle">Сцена</div>
+        <div id="dialogBox">
+          <div id="speaker"></div>
+          <div id="dialogText"></div>
+          <div id="choices"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- AUTHOR -->
+    <div class="screen" id="authorScreen">
+      <div class="author-side">
+        <div class="side-head">
+          <button class="btn small primary" id="btnAddScene">+ Сцена</button>
+          <button class="btn small" id="btnExport">⭳ Экспорт</button>
+          <button class="btn small" id="btnImport">⭱ Импорт</button>
+          <input type="file" id="fileImport" accept=".json" class="hidden">
+        </div>
+        <div class="side-list" id="sceneList"></div>
+      </div>
+      <div class="author-main" id="authorMain">
+        <h2>Редактор проекта</h2>
+        <p class="hint">Все изменения автоматически сохраняются в библиотеку.</p>
+        <div id="authorEditor"></div>
+      </div>
+    </div>
+
+    <!-- LIBRARY -->
+    <div class="screen" id="libraryScreen">
+      <div class="library-wrap">
+        <div class="library-head">
+          <h2>📚 Библиотека новелл</h2>
+          <div class="library-actions">
+            <button class="btn primary" id="libNew">+ Новая новелла</button>
+            <button class="btn" id="libImport">⭱ Импорт</button>
+            <input type="file" id="libImportFile" accept=".json" class="hidden">
+          </div>
+        </div>
+        <div class="lib-tabs">
+          <button class="lib-tab active" data-lib-tab="my">Мои</button>
+          <button class="lib-tab" data-lib-tab="public">Общие (опубликованные)</button>
+        </div>
+        <div class="library-list" id="libraryList"></div>
+      </div>
+    </div>
+
+    <!-- GEN -->
+    <div class="screen" id="genScreen">
+      <div class="gen-wrap">
+        <div class="gen-steps" id="genSteps"></div>
+        <div class="gen-card" id="genCard"></div>
+      </div>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+<script src="game.js"></script>
+</body>
+</html>
