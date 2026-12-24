@@ -1,256 +1,2282 @@
+/* ============================================================
+   NOVEL STUDIO — вся логика
+   ============================================================ */
 'use strict';
-const $=(s,r=document)=>r.querySelector(s);
-const $$=(s,r=document)=>Array.from(r.querySelectorAll(s));
-const uid=(p='id')=>p+'_'+Math.random().toString(36).slice(2,9);
-const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
-const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-function toast(msg,ms=2200){const t=$('#toast');if(!t)return;t.textContent=msg;t.classList.add('show');clearTimeout(t._t);t._t=setTimeout(()=>t.classList.remove('show'),ms);}
-function escapeHtml(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
-function escapeAttr(s){return escapeHtml(s);}
-function plural(n,f){const m10=n%10,m100=n%100;if(m100>=11&&m100<=14)return f[2];if(m10===1)return f[0];if(m10>=2&&m10<=4)return f[1];return f[2];}
-function randomHex(bytes=16){const arr=new Uint8Array(bytes);if(window.crypto&&crypto.getRandomValues)crypto.getRandomValues(arr);else for(let i=0;i<bytes;i++)arr[i]=Math.floor(Math.random()*256);return Array.from(arr).map(b=>b.toString(16).padStart(2,'0')).join('');}
-function readJson(key,fb){try{const raw=localStorage.getItem(key);if(!raw)return fb;return JSON.parse(raw);}catch(e){return fb;}}
-function writeJson(key,v){try{localStorage.setItem(key,JSON.stringify(v));return true;}catch(e){return false;}}
 
-/* ---------- IndexedDB ---------- */
-let idb=null,idbAvailable=false;
-function initIDB(){return new Promise(res=>{if(typeof indexedDB==='undefined'){res();return;}try{const req=indexedDB.open('rpg_novel_images_db',1);req.onupgradeneeded=()=>{if(!req.result.objectStoreNames.contains('images'))req.result.createObjectStore('images');};req.onsuccess=()=>{idb=req.result;idbAvailable=true;res();};req.onerror=()=>{idbAvailable=false;res();};}catch(e){idbAvailable=false;res();}});}
-function idbPut(k,b){return new Promise((res,rej)=>{const tx=idb.transaction('images','readwrite');tx.objectStore('images').put(b,k);tx.oncomplete=()=>res();tx.onerror=()=>rej(tx.error);});}
-function idbGet(k){return new Promise((res,rej)=>{const tx=idb.transaction('images','readonly');const req=tx.objectStore('images').get(k);req.onsuccess=()=>res(req.result);req.onerror=()=>rej(req.error);});}
-function idbDel(k){return new Promise((res,rej)=>{const tx=idb.transaction('images','readwrite');tx.objectStore('images').delete(k);tx.oncomplete=()=>res();tx.onerror=()=>rej(tx.error);});}
-const runtimeImageUrls=new Map();
-async function preloadProjectImages(project){for(const u of runtimeImageUrls.values()){try{URL.revokeObjectURL(u);}catch(e){}}runtimeImageUrls.clear();if(!idbAvailable)return;const keys=new Set();for(const sc of project.scenes){if(sc.bg&&sc.bg.idbKey)keys.add(sc.bg.idbKey);if(sc.portrait&&sc.portrait.idbKey)keys.add(sc.portrait.idbKey);}for(const k of keys){try{const b=await idbGet(k);if(b)runtimeImageUrls.set(k,URL.createObjectURL(b));}catch(e){}}}
+/* ============================================================
+   SUPABASE
+   ============================================================ */
+const SUPABASE_URL = "https://fbkdcdnxjrljuuqhmcwn.supabase.co";
+const SUPABASE_KEY = "sb_publishable_XAGjwoYgHBdwfS9OT_tjIA_Zq2NS377";
 
-/* ---------- Пробные попытки ---------- */
-const TRIALS_KEY='rpg_novel_trials_v1',SESS_EDIT='rpg_novel_sess_edit',SESS_GEN='rpg_novel_sess_gen';
-let TRIALS={editUsed:false,genUsed:false},editTrialActive=false,genTrialActive=false;
-function loadTrials(){TRIALS=readJson(TRIALS_KEY,{editUsed:false,genUsed:false});try{editTrialActive=sessionStorage.getItem(SESS_EDIT)==='1';genTrialActive=sessionStorage.getItem(SESS_GEN)==='1';}catch(e){}}
-function saveTrials(){writeJson(TRIALS_KEY,TRIALS);}
-function setEditTrialActive(v){editTrialActive=v;try{if(v)sessionStorage.setItem(SESS_EDIT,'1');else sessionStorage.removeItem(SESS_EDIT);}catch(e){}}
-function setGenTrialActive(v){genTrialActive=v;try{if(v)sessionStorage.setItem(SESS_GEN,'1');else sessionStorage.removeItem(SESS_GEN);}catch(e){}}
+function supabaseEnabled() {
+  return !!(SUPABASE_URL && SUPABASE_KEY);
+}
+function supabaseHeaders(extra = {}) {
+  return Object.assign({
+    'apikey': SUPABASE_KEY,
+    'Authorization': 'Bearer ' + SUPABASE_KEY,
+    'Content-Type': 'application/json'
+  }, extra);
+}
 
-/* ---------- Пароли ---------- */
-async function hashPassword(password,salt){const data=new TextEncoder().encode(salt+'::'+password);if(window.crypto&&crypto.subtle){try{const buf=await crypto.subtle.digest('SHA-256',data);return Array.from(new Uint8Array(buf)).map(b=>b.toString(16).padStart(2,'0')).join('');}catch(e){}}let h=0x811c9dc5;for(let i=0;i<data.length;i++){h^=data[i];h=Math.imul(h,0x01000193);}return 'fnv_'+(h>>>0).toString(16);}
+/* ---------- Утилиты ---------- */
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+const uid = (p = 'id') => p + '_' + Math.random().toString(36).slice(2, 9);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-/* ---------- Auth data ---------- */
-const USERS_KEY='rpg_novel_users_v1',SESSION_KEY='rpg_novel_session_v1',RATINGS_KEY='rpg_novel_ratings_v1',READERS_KEY='rpg_novel_readers_v1';
-let USERS=[],RATINGS={},READERS={},currentUserId=null;
-function loadAuthData(){USERS=readJson(USERS_KEY,[]);if(!Array.isArray(USERS))USERS=[];RATINGS=readJson(RATINGS_KEY,{});if(!RATINGS||typeof RATINGS!=='object')RATINGS={};READERS=readJson(READERS_KEY,{});if(!READERS||typeof READERS!=='object')READERS={};currentUserId=null;try{const sid=localStorage.getItem(SESSION_KEY);if(sid&&USERS.some(u=>u.id===sid))currentUserId=sid;}catch(e){}}
-function saveUsers(){writeJson(USERS_KEY,USERS);}
-function saveRatings(){writeJson(RATINGS_KEY,RATINGS);}
-function saveReaders(){writeJson(READERS_KEY,READERS);}
-function setSession(userId){currentUserId=userId;try{localStorage.setItem(SESSION_KEY,userId);}catch(e){}refreshUserUI();}
-function getCurrentUser(){if(!currentUserId)return null;return USERS.find(u=>u.id===currentUserId)||null;}
-function logout(){saveProject(true);currentUserId=null;try{localStorage.removeItem(SESSION_KEY);}catch(e){}refreshUserUI();toast('Вы вышли из аккаунта');if(currentScreen==='author'||currentScreen==='profile'||currentScreen==='gen'){showScreen('title');}}
+function toast(msg, ms = 2200) {
+  const t = $('#toast');
+  if (!t) return;
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(t._t);
+  t._t = setTimeout(() => t.classList.remove('show'), ms);
+}
+function escapeHtml(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[c]));
+}
+function escapeAttr(s) { return escapeHtml(s); }
+function readJson(key, fallback) {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw);
+  } catch (e) { return fallback; }
+}
+function writeJson(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)); return true; }
+  catch (e) { return false; }
+}
+function plural(n, forms) {
+  const m10 = n % 10, m100 = n % 100;
+  if (m100 >= 11 && m100 <= 14) return forms[2];
+  if (m10 === 1) return forms[0];
+  if (m10 >= 2 && m10 <= 4) return forms[1];
+  return forms[2];
+}
+function formatDate(ts) {
+  const d = new Date(ts);
+  return d.toLocaleDateString('ru-RU') + ' ' +
+    d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+}
+function formatShortDate(ts) {
+  const d = new Date(ts);
+  return d.toLocaleDateString('ru-RU', { day: '2-digit', month: 'short' });
+}
 
-/* ---------- Рейтинг / прочтения (вычисляемые) ---------- */
-function getNovelRating(id){const nr=RATINGS[id]||{};const vals=Object.values(nr).map(Number).filter(v=>v>=1&&v<=5);if(!vals.length)return{avg:0,count:0};const sum=vals.reduce((a,b)=>a+b,0);return{avg:sum/vals.length,count:vals.length};}
-function getNovelPlays(id){return Object.keys(READERS[id]||{}).length;}
-function getMyRating(id){const u=getCurrentUser();if(!u)return 0;return (RATINGS[id]&&RATINGS[id][u.id])||0;}
-function rateNovel(novelId,userId,value){value=clamp(Math.round(value),1,5);const p=(novelId===CURRENT_ID&&PROJECT)?PROJECT:loadProjectById(novelId);if(!p)return;if(p.meta.createdBy===userId){toast('Нельзя оценивать собственную новеллу');return;}if(!RATINGS[novelId])RATINGS[novelId]={};RATINGS[novelId][userId]=value;saveRatings();const r=getNovelRating(novelId);p.meta.rating=r.avg;p.meta.ratingCount=r.count;if(novelId===CURRENT_ID)saveProject(true);else{saveProjectById(p,novelId);const m=LIBRARY.find(x=>x.id===novelId);if(m){m.rating=r.avg;m.ratingCount=r.count;saveLibraryMeta();}}}
-function markRead(novelId,userId){if(!READERS[novelId])READERS[novelId]={};if(READERS[novelId][userId])return false;READERS[novelId][userId]=Date.now();saveReaders();const p=(novelId===CURRENT_ID&&PROJECT)?PROJECT:loadProjectById(novelId);if(p){p.meta.plays=getNovelPlays(novelId);if(novelId===CURRENT_ID)saveProject(true);else saveProjectById(p,novelId);const m=LIBRARY.find(x=>x.id===novelId);if(m){m.plays=p.meta.plays;saveLibraryMeta();}}return true;}
+/* ============================================================
+   ДЕМО-НОВЕЛЛЫ (для общей библиотеки)
+   ============================================================ */
+function demoProject() {
+  return {
+    meta: {
+      title: 'Туманная цитадель',
+      author: 'Демо-автор',
+      description: 'Ты просыпаешься в холодных подземельях древней цитадели. Найди путь к свету — или растворись во тьме навсегда.',
+      startScene: 's1',
+      rpgEnabled: true,
+      tags: ['фэнтези', 'rpg', 'приключения']
+    },
+    stats: [
+      { id: 'hp', name: 'Здоровье', value: 60, max: 100 },
+      { id: 'wit', name: 'Смекалка', value: 10, max: 50 },
+      { id: 'rep', name: 'Репутация', value: 0, max: 50 }
+    ],
+    scenes: [
+      {
+        id: 's1', title: 'Пробуждение', speaker: 'Рассказчик',
+        text: 'Ты открываешь глаза. Холодный туман стелется по каменному полу. Где-то вдалеке слышен глухой гул.\n\nЧто ты сделаешь?',
+        bg: { mode: 'ai', prompt: 'dark medieval dungeon, cold fog, stone floor, cinematic', url: '', dataUrl: '' },
+        portrait: { mode: 'ai', prompt: 'young adventurer, messy hair, determined eyes, fantasy', url: '', dataUrl: '' },
+        isEnding: false, endingType: 'none',
+        choices: [
+          { id: uid('c'), text: 'Оглядеться по сторонам', require: { stat: '', min: 0 }, effects: [{ stat: 'wit', delta: 2 }], next: 's2' },
+          { id: uid('c'), text: 'Крикнуть в темноту', require: { stat: '', min: 0 }, effects: [{ stat: 'hp', delta: -5 }], next: 's2' },
+          { id: uid('c'), text: 'Тихо идти вперёд (Смекалка ≥ 12)', require: { stat: 'wit', min: 12 }, effects: [{ stat: 'rep', delta: 3 }], next: 's2' }
+        ],
+        nextScene: '', useNextButton: false
+      },
+      {
+        id: 's2', title: 'Развилка', speaker: 'Незнакомец',
+        text: 'Перед тобой две двери. Из-за одной доносится шёпот, из-за другой — звон оружия.',
+        bg: { mode: 'ai', prompt: 'two old doors in a dark corridor, torchlight, fantasy', url: '', dataUrl: '' },
+        portrait: { mode: 'ai', prompt: 'mysterious hooded stranger, lantern, fantasy', url: '', dataUrl: '' },
+        isEnding: false, endingType: 'none',
+        choices: [
+          { id: uid('c'), text: 'Открыть дверь с шёпотом', require: { stat: '', min: 0 }, effects: [{ stat: 'rep', delta: 5 }], next: 's3' },
+          { id: uid('c'), text: 'Войти туда, где оружие', require: { stat: '', min: 0 }, effects: [{ stat: 'hp', delta: -10 }], next: 's3' }
+        ],
+        nextScene: '', useNextButton: false
+      },
+      {
+        id: 's3', title: 'Финал', speaker: 'Рассказчик',
+        text: 'Ты выходишь к свету. История подходит к концу.',
+        bg: { mode: 'ai', prompt: 'sunrise over fantasy mountains, epic, cinematic', url: '', dataUrl: '' },
+        portrait: { mode: 'ai', prompt: '', url: '', dataUrl: '' },
+        isEnding: false, endingType: 'none',
+        choices: [
+          { id: uid('c'), text: 'Хорошая концовка', require: { stat: '', min: 0 }, effects: [], next: 'end_good' },
+          { id: uid('c'), text: 'Плохая концовка', require: { stat: '', min: 0 }, effects: [], next: 'end_bad' },
+          { id: uid('c'), text: 'Секретная концовка (Репутация ≥ 20)', require: { stat: 'rep', min: 20 }, effects: [], next: 'end_secret' },
+          { id: uid('c'), text: 'Нейтральная концовка', require: { stat: '', min: 0 }, effects: [], next: 'end_neutral' }
+        ],
+        nextScene: '', useNextButton: false
+      },
+      {
+        id: 'end_good', title: 'Хорошая концовка', speaker: 'Рассказчик',
+        text: 'Ты победил тьму и вернул свет в эти земли. Люди будут петь о тебе.',
+        bg: { mode: 'ai', prompt: 'hero standing in golden light, victory, epic fantasy', url: '', dataUrl: '' },
+        portrait: { mode: 'ai', prompt: '', url: '', dataUrl: '' },
+        isEnding: true, endingType: 'good', choices: []
+      },
+      {
+        id: 'end_bad', title: 'Плохая концовка', speaker: 'Рассказчик',
+        text: 'Тьма поглотила тебя. Твоё имя стёрто из памяти.',
+        bg: { mode: 'ai', prompt: 'dark abyss, ruined land, ominous, fantasy', url: '', dataUrl: '' },
+        portrait: { mode: 'ai', prompt: '', url: '', dataUrl: '' },
+        isEnding: true, endingType: 'bad', choices: []
+      },
+      {
+        id: 'end_secret', title: 'Секретная концовка', speaker: 'Рассказчик',
+        text: 'Ты раскрыл тайну, скрытую за пределами реальности. Мир изменился навсегда.',
+        bg: { mode: 'ai', prompt: 'cosmic portal, stars, secret truth, surreal fantasy', url: '', dataUrl: '' },
+        portrait: { mode: 'ai', prompt: '', url: '', dataUrl: '' },
+        isEnding: true, endingType: 'secret', choices: []
+      },
+      {
+        id: 'end_neutral', title: 'Нейтральная концовка', speaker: 'Рассказчик',
+        text: 'Ты просто ушёл. Мир остался прежним — ни лучше, ни хуже.',
+        bg: { mode: 'ai', prompt: 'lonely road at dusk, neutral mood, fantasy', url: '', dataUrl: '' },
+        portrait: { mode: 'ai', prompt: '', url: '', dataUrl: '' },
+        isEnding: true, endingType: 'neutral', choices: []
+      }
+    ]
+  };
+}
 
-/* ---------- Модель ---------- */
-function defaultProject(){const stats=[{id:'hp',name:'Здоровье',value:50,max:100},{id:'wit',name:'Смекалка',value:10,max:50},{id:'trust',name:'Доверие',value:0,max:50}];const scenes=[
-{id:'s1',title:'Пробуждение',speaker:'Рассказчик',text:'Ты открываешь глаза. Холодный туман стелется по каменному полу. Где-то вдалеке слышен гул.\n\nЧто ты сделаешь?',bg:{prompt:'dark medieval dungeon, cold fog, stone floor, cinematic',url:'',idbKey:'',fileName:'',size:0},portrait:{prompt:'young adventurer, messy hair, determined eyes, fantasy',url:'',idbKey:'',fileName:'',size:0},isEnding:false,endingType:'none',choices:[{id:uid('c'),text:'Оглядеться по сторонам',require:{stat:'',min:0},effects:[{stat:'wit',delta:2}],next:'s2'},{id:uid('c'),text:'Крикнуть в темноту',require:{stat:'',min:0},effects:[{stat:'hp',delta:-5}],next:'s2'},{id:uid('c'),text:'Тихо идти вперёд (Смекалка 12)',require:{stat:'wit',min:12},effects:[{stat:'trust',delta:3}],next:'s2'}]},
-{id:'s2',title:'Развилка',speaker:'Незнакомец',text:'Перед тобой две двери. Из-за одной доносится шёпот, из-за другой — звон оружия.',bg:{prompt:'two old doors in a dark corridor, torchlight, fantasy',url:'',idbKey:'',fileName:'',size:0},portrait:{prompt:'mysterious hooded stranger, lantern, fantasy',url:'',idbKey:'',fileName:'',size:0},isEnding:false,endingType:'none',choices:[{id:uid('c'),text:'Открыть дверь с шёпотом',require:{stat:'',min:0},effects:[{stat:'trust',delta:5}],next:'s3'},{id:uid('c'),text:'Войти туда, где оружие',require:{stat:'',min:0},effects:[{stat:'hp',delta:-10}],next:'s3'}]},
-{id:'s3',title:'Финал',speaker:'Рассказчик',text:'Ты выходишь к свету. История подходит к концу.',bg:{prompt:'sunrise over fantasy mountains, epic, cinematic',url:'',idbKey:'',fileName:'',size:0},portrait:{prompt:'',url:'',idbKey:'',fileName:'',size:0},isEnding:false,endingType:'none',choices:[{id:uid('c'),text:'Хорошая концовка',require:{stat:'',min:0},effects:[],next:'end_good'},{id:uid('c'),text:'Плохая концовка',require:{stat:'',min:0},effects:[],next:'end_bad'},{id:uid('c'),text:'Секретная концовка (Доверие 20)',require:{stat:'trust',min:20},effects:[],next:'end_secret'},{id:uid('c'),text:'Нейтральная концовка',require:{stat:'',min:0},effects:[],next:'end_neutral'}]},
-{id:'end_good',title:'Хорошая концовка',speaker:'Рассказчик',text:'Ты победил тьму и вернул свет в эти земли. Люди будут петь о тебе.',bg:{prompt:'hero standing in golden light, victory, epic fantasy',url:'',idbKey:'',fileName:'',size:0},portrait:{prompt:'',url:'',idbKey:'',fileName:'',size:0},isEnding:true,endingType:'good',choices:[]},
-{id:'end_bad',title:'Плохая концовка',speaker:'Рассказчик',text:'Тьма поглотила тебя. Твоё имя стёрто из памяти.',bg:{prompt:'dark abyss, ruined land, ominous, fantasy',url:'',idbKey:'',fileName:'',size:0},portrait:{prompt:'',url:'',idbKey:'',fileName:'',size:0},isEnding:true,endingType:'bad',choices:[]},
-{id:'end_secret',title:'Секретная концовка',speaker:'Рассказчик',text:'Ты раскрыл тайну, скрытую за пределами реальности. Мир изменился навсегда.',bg:{prompt:'cosmic portal, stars, secret truth, surreal fantasy',url:'',idbKey:'',fileName:'',size:0},portrait:{prompt:'',url:'',idbKey:'',fileName:'',size:0},isEnding:true,endingType:'secret',choices:[]},
-{id:'end_neutral',title:'Нейтральная концовка',speaker:'Рассказчик',text:'Ты просто ушёл. Мир остался прежним — ни лучше, ни хуже.',bg:{prompt:'lonely road at dusk, neutral mood, fantasy',url:'',idbKey:'',fileName:'',size:0},portrait:{prompt:'',url:'',idbKey:'',fileName:'',size:0},isEnding:true,endingType:'neutral',choices:[]}];
-return{meta:{title:'Туманная цитадель',author:'Автор',description:'Проснись в холодных подземельях древней цитадели. Найди путь к свету — или растворись во тьме навсегда.',rating:4.5,ratingCount:12,plays:48,startScene:'s1',isPublic:false,createdBy:''},stats,scenes,images:{}};}
+function demoProjectDetective() {
+  return {
+    meta: {
+      title: 'Тень в переулке',
+      author: 'Демо-автор',
+      description: 'Ночной город, дождливая улица и странное исчезновение. Ты — частный детектив, которому поручено разобраться.',
+      startScene: 'd1',
+      rpgEnabled: true,
+      tags: ['детектив', 'нуар', 'мистика']
+    },
+    stats: [
+      { id: 'wit', name: 'Смекалка', value: 20, max: 60 },
+      { id: 'cool', name: 'Хладнокровие', value: 15, max: 50 },
+      { id: 'trust', name: 'Доверие', value: 0, max: 50 }
+    ],
+    scenes: [
+      {
+        id: 'd1', title: 'Дождливый вечер', speaker: 'Рассказчик',
+        text: 'Ты стоишь под фонарём, наблюдая за переулком. Капли дождя стучат по шляпе. В руке — записка от клиентки.\n\nЧто ты сделаешь?',
+        bg: { mode: 'ai', prompt: 'rainy noir city street at night, detective, cinematic', url: '', dataUrl: '' },
+        portrait: { mode: 'ai', prompt: 'noir detective, trench coat, hat, rain, realistic', url: '', dataUrl: '' },
+        isEnding: false, endingType: 'none',
+        choices: [
+          { id: uid('c'), text: 'Прочитать записку ещё раз', require: { stat: '', min: 0 }, effects: [{ stat: 'wit', delta: 3 }], next: 'd2' },
+          { id: uid('c'), text: 'Окликнуть прохожего', require: { stat: '', min: 0 }, effects: [{ stat: 'trust', delta: 2 }], next: 'd2' }
+        ],
+        nextScene: '', useNextButton: false
+      },
+      {
+        id: 'd2', title: 'Свидетель', speaker: 'Старик у ларька',
+        text: '«Я видел мужчину в сером пальто. Он вышел из переулка и растворился в толпе.»',
+        bg: { mode: 'ai', prompt: 'old man at street kiosk at night, rainy noir, warm light', url: '', dataUrl: '' },
+        portrait: { mode: 'ai', prompt: 'old man, grey coat, night street, realistic portrait', url: '', dataUrl: '' },
+        isEnding: false, endingType: 'none',
+        choices: [
+          { id: uid('c'), text: 'Показать фотографию', require: { stat: '', min: 0 }, effects: [{ stat: 'wit', delta: 4 }], next: 'd3' },
+          { id: uid('c'), text: 'Надавить на свидетеля', require: { stat: 'cool', min: 18 }, effects: [{ stat: 'trust', delta: -3 }, { stat: 'wit', delta: 5 }], next: 'd3' },
+          { id: uid('c'), text: 'Просто уйти', require: { stat: '', min: 0 }, effects: [], next: 'd3' }
+        ],
+        nextScene: '', useNextButton: false
+      },
+      {
+        id: 'd3', title: 'Финал', speaker: 'Рассказчик',
+        text: 'Дело подходит к концу. Ты чувствуешь, что разгадка близка.',
+        bg: { mode: 'ai', prompt: 'detective silhouette, city lights, dramatic, noir finale', url: '', dataUrl: '' },
+        portrait: { mode: 'ai', prompt: '', url: '', dataUrl: '' },
+        isEnding: false, endingType: 'none',
+        choices: [
+          { id: uid('c'), text: 'Раскрыть дело (Хорошая концовка)', require: { stat: '', min: 0 }, effects: [], next: 'd_end_good' },
+          { id: uid('c'), text: 'Ошибиться (Плохая концовка)', require: { stat: '', min: 0 }, effects: [], next: 'd_end_bad' },
+          { id: uid('c'), text: 'Найти скрытую правду (Секретная, Смекалка ≥ 30)', require: { stat: 'wit', min: 30 }, effects: [], next: 'd_end_secret' }
+        ],
+        nextScene: '', useNextButton: false
+      },
+      {
+        id: 'd_end_good', title: 'Хорошая концовка', speaker: 'Рассказчик',
+        text: 'Дело раскрыто. Город снова может спать спокойно.',
+        bg: { mode: 'ai', prompt: 'sunrise over noir city, calm, cinematic', url: '', dataUrl: '' },
+        portrait: { mode: 'ai', prompt: '', url: '', dataUrl: '' },
+        isEnding: true, endingType: 'good', choices: []
+      },
+      {
+        id: 'd_end_bad', title: 'Плохая концовка', speaker: 'Рассказчик',
+        text: 'Ты ошибся. Настоящий преступник остался на свободе.',
+        bg: { mode: 'ai', prompt: 'dark rainy alley, alone, noir, sad mood', url: '', dataUrl: '' },
+        portrait: { mode: 'ai', prompt: '', url: '', dataUrl: '' },
+        isEnding: true, endingType: 'bad', choices: []
+      },
+      {
+        id: 'd_end_secret', title: 'Секретная концовка', speaker: 'Рассказчик',
+        text: 'Ты раскрыл нечто большее, чем простое дело. Город хранит тайны.',
+        bg: { mode: 'ai', prompt: 'mysterious glowing symbol in dark city, surreal noir', url: '', dataUrl: '' },
+        portrait: { mode: 'ai', prompt: '', url: '', dataUrl: '' },
+        isEnding: true, endingType: 'secret', choices: []
+      }
+    ]
+  };
+}
 
-/* ---------- Библиотека ---------- */
-const LIB_KEY='rpg_novel_library_v2',PROJ_PREFIX='rpg_novel_proj_v2_',CURRENT_KEY='rpg_novel_current_v2',LEGACY_KEY='rpg_novel_project_v1';
-let LIBRARY=[],CURRENT_ID=null,PROJECT=null,novelStarted=false,currentScreen='player',libTab='my';
-function projStorageKey(id){return PROJ_PREFIX+id;}
-function loadLibraryMeta(){const a=readJson(LIB_KEY,[]);return Array.isArray(a)?a:[];}
-function saveLibraryMeta(){writeJson(LIB_KEY,LIBRARY);}
-function loadProjectById(id){const p=readJson(projStorageKey(id),null);if(!p||!p.meta||!Array.isArray(p.scenes))return null;p.images=p.images||{};p.stats=Array.isArray(p.stats)?p.stats:[];if(p.meta.description===undefined)p.meta.description='';if(p.meta.rating===undefined)p.meta.rating=0;if(p.meta.ratingCount===undefined)p.meta.ratingCount=0;if(p.meta.plays===undefined)p.meta.plays=0;if(p.meta.isPublic===undefined)p.meta.isPublic=false;if(p.meta.createdBy===undefined)p.meta.createdBy='';p.scenes.forEach(sc=>{['bg','portrait'].forEach(f=>{sc[f]=sc[f]||{};if(sc[f].idbKey===undefined)sc[f].idbKey='';if(sc[f].fileName===undefined)sc[f].fileName='';if(sc[f].size===undefined)sc[f].size=0;if(sc[f].prompt===undefined)sc[f].prompt='';if(sc[f].url===undefined)sc[f].url='';});});return p;}
-function saveProjectById(p,id){return writeJson(projStorageKey(id),p);}
-function makeMeta(id,p){const m=p.meta||{};return{id,name:m.title||'Без названия',updatedAt:Date.now(),scenes:p.scenes.length,stats:p.stats.length,rating:+m.rating||0,plays:+m.plays||0,description:m.description||'',isPublic:!!m.isPublic,createdBy:m.createdBy||''};}
-function initLibrary(){LIBRARY=loadLibraryMeta();CURRENT_ID=localStorage.getItem(CURRENT_KEY)||null;if(!LIBRARY.length){const legacy=readJson(LEGACY_KEY,null);let project;if(legacy&&legacy.meta&&Array.isArray(legacy.scenes)){project=legacy;project.images=project.images||{};project.stats=Array.isArray(project.stats)?project.stats:[];project.meta.description=project.meta.description||'';project.meta.rating=project.meta.rating||0;project.meta.ratingCount=project.meta.ratingCount||0;project.meta.plays=project.meta.plays||0;project.meta.isPublic=!!project.meta.isPublic;project.meta.createdBy=project.meta.createdBy||'';}else{project=defaultProject();}const id=uid('novel');saveProjectById(project,id);LIBRARY=[makeMeta(id,project)];CURRENT_ID=id;saveLibraryMeta();try{localStorage.setItem(CURRENT_KEY,id);}catch(e){}try{localStorage.removeItem(LEGACY_KEY);}catch(e){}}if(!CURRENT_ID||!LIBRARY.some(m=>m.id===CURRENT_ID)){CURRENT_ID=LIBRARY[0]?LIBRARY[0].id:null;}PROJECT=CURRENT_ID?loadProjectById(CURRENT_ID):null;if(!PROJECT){const id=uid('novel');PROJECT=defaultProject();saveProjectById(PROJECT,id);LIBRARY.push(makeMeta(id,PROJECT));CURRENT_ID=id;saveLibraryMeta();try{localStorage.setItem(CURRENT_KEY,id);}catch(e){}}}
-let saveTimer=null;
-function saveProject(immediate=false){if(saveTimer)clearTimeout(saveTimer);const doSave=()=>{if(!PROJECT||!CURRENT_ID)return;const ok=saveProjectById(PROJECT,CURRENT_ID);const meta=LIBRARY.find(m=>m.id===CURRENT_ID);if(meta){meta.name=PROJECT.meta.title||'Без названия';meta.updatedAt=Date.now();meta.scenes=PROJECT.scenes.length;meta.stats=PROJECT.stats.length;meta.rating=getNovelRating(CURRENT_ID).avg;meta.plays=getNovelPlays(CURRENT_ID);meta.description=PROJECT.meta.description||'';meta.isPublic=!!PROJECT.meta.isPublic;meta.createdBy=PROJECT.meta.createdBy||'';}else{LIBRARY.push(makeMeta(CURRENT_ID,PROJECT));}saveLibraryMeta();try{localStorage.setItem(CURRENT_KEY,CURRENT_ID);}catch(e){}if(!ok)toast('⚠ Не удалось сохранить');};if(immediate)doSave();else saveTimer=setTimeout(doSave,350);}
-async function openProject(id,target){if(id===CURRENT_ID){showScreen(target||'player');return;}saveProject(true);const p=loadProjectById(id);if(!p){toast('Не удалось открыть новеллу');return;}PROJECT=p;CURRENT_ID=id;try{localStorage.setItem(CURRENT_KEY,id);}catch(e){}editingSceneId=PROJECT.scenes[0]?PROJECT.scenes[0].id:null;novelStarted=false;await preloadProjectImages(PROJECT);showScreen(target||'title');}
-function libCreateNew(){const id=uid('novel');const p=defaultProject();p.meta.title='Новая новелла';p.meta.description='';p.meta.rating=0;p.meta.ratingCount=0;p.meta.plays=0;p.meta.isPublic=false;p.meta.createdBy=getCurrentUser()?getCurrentUser().id:'';saveProjectById(p,id);LIBRARY.push(makeMeta(id,p));saveLibraryMeta();return id;}
-async function libCreateAndOpen(target){const id=libCreateNew();await openProject(id,target||'title');toast('Создана новая новелла');}
-async function libDuplicate(id){const src=loadProjectById(id);if(!src){toast('Не найдено');return;}const copy=JSON.parse(JSON.stringify(src));copy.meta.title=(copy.meta.title||'Новелла')+' (копия)';copy.meta.plays=0;copy.meta.rating=0;copy.meta.ratingCount=0;copy.meta.isPublic=false;copy.meta.createdBy=getCurrentUser()?getCurrentUser().id:'';if(idbAvailable){for(const sc of copy.scenes){for(const field of['bg','portrait']){const oldKey=sc[field]&&sc[field].idbKey;if(oldKey){try{const b=await idbGet(oldKey);if(b){const nk='user_'+field+'_'+uid();await idbPut(nk,b);sc[field].idbKey=nk;}else sc[field].idbKey='';}catch(e){}}}}}else{for(const sc of copy.scenes){for(const f of['bg','portrait'])if(sc[f])sc[f].idbKey='';}}const nid=uid('novel');saveProjectById(copy,nid);LIBRARY.push(makeMeta(nid,copy));saveLibraryMeta();renderLibrary();toast('Скопировано');}
-async function libDelete(id){if(LIBRARY.length<=1){toast('Нельзя удалить последнюю новеллу');return;}if(!confirm('Удалить новеллу безвозвратно?'))return;const p=loadProjectById(id);if(p&&idbAvailable){const keys=new Set();for(const sc of p.scenes){if(sc.bg&&sc.bg.idbKey)keys.add(sc.bg.idbKey);if(sc.portrait&&sc.portrait.idbKey)keys.add(sc.portrait.idbKey);}for(const k of keys){try{await idbDel(k);}catch(e){}if(runtimeImageUrls.has(k)){try{URL.revokeObjectURL(runtimeImageUrls.get(k));}catch(e){}runtimeImageUrls.delete(k);}}}if(RATINGS[id]){delete RATINGS[id];saveRatings();}if(READERS[id]){delete READERS[id];saveReaders();}const idx=LIBRARY.findIndex(m=>m.id===id);if(idx===-1)return;const wasCurrent=CURRENT_ID===id;LIBRARY.splice(idx,1);try{localStorage.removeItem(projStorageKey(id));}catch(e){}saveLibraryMeta();if(wasCurrent){const nid=LIBRARY[0].id;const np=loadProjectById(nid);PROJECT=np;CURRENT_ID=nid;try{localStorage.setItem(CURRENT_KEY,nid);}catch(e){}editingSceneId=PROJECT.scenes[0]?PROJECT.scenes[0].id:null;novelStarted=false;await preloadProjectImages(PROJECT);showScreen('title');}renderLibrary();toast('Удалено');}
-function libRename(id){const meta=LIBRARY.find(m=>m.id===id);if(!meta)return;const name=prompt('Новое название:',meta.name);if(name===null)return;const t=name.trim();if(!t)return;meta.name=t;const p=loadProjectById(id);if(p){p.meta.title=t;saveProjectById(p,id);if(id===CURRENT_ID&&PROJECT)PROJECT.meta.title=t;}saveLibraryMeta();renderLibrary();if(id===CURRENT_ID)renderAuthor();}
-function togglePublish(id){const u=getCurrentUser();if(!u){goToAuth('Войдите, чтобы публиковать новеллы.','library',()=>togglePublish(id));return;}const p=(id===CURRENT_ID&&PROJECT)?PROJECT:loadProjectById(id);if(!p)return;if(p.meta.createdBy&&p.meta.createdBy!==u.id){toast('Публиковать может только автор новеллы');return;}p.meta.isPublic=!p.meta.isPublic;if(p.meta.isPublic){p.meta.createdBy=u.id;}if(id===CURRENT_ID){saveProject(true);}else{saveProjectById(p,id);const m=LIBRARY.find(x=>x.id===id);if(m){m.isPublic=p.meta.isPublic;saveLibraryMeta();}}renderLibrary();toast(p.meta.isPublic?'🌐 Новелла опубликована':'Публикация снята');}
-function renderLibrary(){const list=$('#libraryList');if(!list)return;$$('.lib-tab').forEach(t=>t.classList.toggle('active',t.dataset.libTab===libTab));const src=libTab==='public'?LIBRARY.filter(m=>m.isPublic):LIBRARY;list.innerHTML='';if(!src.length){list.innerHTML='<p style="color:var(--muted)">'+(libTab==='public'?'Пока нет опубликованных новелл':'Библиотека пуста')+'</p>';return;}const sorted=[...src].sort((a,b)=>(b.updatedAt||0)-(a.updatedAt||0));sorted.forEach((meta,i)=>{const card=document.createElement('div');card.className='lib-card'+(meta.id===CURRENT_ID?' current':'');card.style.animationDelay=(i*.05)+'s';const r=getNovelRating(meta.id);const pl=getNovelPlays(meta.id);const date=new Date(meta.updatedAt||Date.now());const ds=date.toLocaleDateString('ru-RU')+' '+date.toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'});const parts=[`${meta.scenes||0} сцен`,`${meta.stats||0} хар.`];if(r.count>0)parts.push(`<span class="lib-rating">★ ${r.avg.toFixed(1)} (${r.count})</span>`);if(pl>0)parts.push(`👁 <span class="lib-plays">${pl}</span>`);parts.push(ds);card.innerHTML=`<div class="lib-info"><div class="lib-title">${escapeHtml(meta.name||'Без названия')}${meta.id===CURRENT_ID?'<span class="lib-current-badge">текущая</span>':''}${meta.isPublic?'<span class="lib-pub-badge">🌐</span>':''}</div><div class="lib-sub">${parts.join(' · ')}</div>${meta.description?`<div class="lib-desc">${escapeHtml(meta.description)}</div>`:''}</div><div class="lib-actions"><button class="btn small primary" data-lib-open="${meta.id}">Открыть</button><button class="btn small" data-lib-pub="${meta.id}">${meta.isPublic?'🚫 Снять':'📢 Опубликовать'}</button><button class="btn small" data-lib-rename="${meta.id}">✎</button><button class="btn small" data-lib-dup="${meta.id}">⧉</button><button class="btn small danger" data-lib-del="${meta.id}">🗑</button></div>`;list.appendChild(card);});$$('[data-lib-open]',list).forEach(b=>b.onclick=()=>openProject(b.dataset.libOpen));$$('[data-lib-pub]',list).forEach(b=>b.onclick=()=>togglePublish(b.dataset.libPub));$$('[data-lib-rename]',list).forEach(b=>b.onclick=()=>libRename(b.dataset.libRename));$$('[data-lib-dup]',list).forEach(b=>b.onclick=()=>guardEditAction(()=>libDuplicate(b.dataset.libDup)));$$('[data-lib-del]',list).forEach(b=>b.onclick=()=>libDelete(b.dataset.libDel));}
+function demoProjectRomance() {
+  return {
+    meta: {
+      title: 'Письмо с маяка',
+      author: 'Демо-автор',
+      description: 'Ты приезжаешь в приморский городок и находишь старое письмо в шкатулке. Что оно изменит в твоей жизни?',
+      startScene: 'r1',
+      rpgEnabled: false,
+      tags: ['романтика', 'драма', 'классика']
+    },
+    stats: [
+      { id: 'trust', name: 'Доверие', value: 0, max: 50 }
+    ],
+    scenes: [
+      {
+        id: 'r1', title: 'Приморский городок', speaker: 'Рассказчик',
+        text: 'Ты выходишь из автобуса. Свежий ветер пахнет солью и морем. В руках — старый ключ от дома бабушки.\n\nЧто ты сделаешь?',
+        bg: { mode: 'ai', prompt: 'cozy seaside town, sunny day, sea breeze, cinematic', url: '', dataUrl: '' },
+        portrait: { mode: 'ai', prompt: 'young traveler, backpack, curious eyes, seaside, realistic', url: '', dataUrl: '' },
+        isEnding: false, endingType: 'none',
+        choices: [
+          { id: uid('c'), text: 'Сначала пойти к морю', require: { stat: '', min: 0 }, effects: [], next: 'r2' },
+          { id: uid('c'), text: 'Сразу направиться к дому', require: { stat: '', min: 0 }, effects: [], next: 'r2' }
+        ],
+        nextScene: '', useNextButton: false
+      },
+      {
+        id: 'r2', title: 'Старая шкатулка', speaker: 'Рассказчик',
+        text: 'В шкафу ты находишь шкатулку с письмом. Отправитель — таинственный смотритель маяка.',
+        bg: { mode: 'ai', prompt: 'old attic room, dusty chest, letter, warm light', url: '', dataUrl: '' },
+        portrait: { mode: 'ai', prompt: '', url: '', dataUrl: '' },
+        isEnding: false, endingType: 'none',
+        choices: [
+          { id: uid('c'), text: 'Прочитать письмо', require: { stat: '', min: 0 }, effects: [], next: 'r3' },
+          { id: uid('c'), text: 'Отложить, сначала осмотреться', require: { stat: '', min: 0 }, effects: [], next: 'r3' }
+        ],
+        nextScene: '', useNextButton: false
+      },
+      {
+        id: 'r3', title: 'Маяк', speaker: 'Смотритель маяка',
+        text: '«Я ждал, что кто-то найдёт это письмо. Здесь, у моря, время идёт иначе».\n\nОн улыбается и приглашает на чай.',
+        bg: { mode: 'ai', prompt: 'lighthouse by the sea, sunset, warm mood, cinematic', url: '', dataUrl: '' },
+        portrait: { mode: 'ai', prompt: 'lighthouse keeper, kind eyes, weathered face, seaside', url: '', dataUrl: '' },
+        isEnding: false, endingType: 'none',
+        choices: [
+          { id: uid('c'), text: 'Остаться на чай', require: { stat: '', min: 0 }, effects: [], next: 'r_end_good' },
+          { id: uid('c'), text: 'Вежливо отказаться', require: { stat: '', min: 0 }, effects: [], next: 'r_end_neutral' }
+        ],
+        nextScene: '', useNextButton: false
+      },
+      {
+        id: 'r_end_good', title: 'Тёплая концовка', speaker: 'Рассказчик',
+        text: 'Ты остаёшься на чай и находишь нового друга. Иногда письма меняют жизнь.',
+        bg: { mode: 'ai', prompt: 'lighthouse tea table, sunset, warm and cozy', url: '', dataUrl: '' },
+        portrait: { mode: 'ai', prompt: '', url: '', dataUrl: '' },
+        isEnding: true, endingType: 'good', choices: []
+      },
+      {
+        id: 'r_end_neutral', title: 'Нейтральная концовка', speaker: 'Рассказчик',
+        text: 'Ты уходишь, оставив письмо в шкатулке. Может быть, в другой раз.',
+        bg: { mode: 'ai', prompt: 'seaside road, quiet, thoughtful mood, cinematic', url: '', dataUrl: '' },
+        portrait: { mode: 'ai', prompt: '', url: '', dataUrl: '' },
+        isEnding: true, endingType: 'neutral', choices: []
+      }
+    ]
+  };
+}
 
-/* ---------- Гварды ---------- */
-let pendingAuthReason='',pendingAuthAction=null,authAfterScreen='title',authBackScreen='title',authMode='login';
-function guardEditAction(action){if(getCurrentUser()||editTrialActive){action();return true;}if(!TRIALS.editUsed){TRIALS.editUsed=true;saveTrials();setEditTrialActive(true);refreshUserUI();action();toast('🎁 Пробная попытка использована. Зарегистрируйтесь для полного доступа.',3000);return true;}goToAuth('Редактирование и создание новелл доступно только зарегистрированным пользователям.','author',action);return false;}
-function guardGenAction(action){if(getCurrentUser()||genTrialActive){action();return true;}if(!TRIALS.genUsed){TRIALS.genUsed=true;saveTrials();setGenTrialActive(true);refreshUserUI();action();toast('🎁 Пробная попытка генерации. Зарегистрируйтесь для повторной генерации.',3000);return true;}goToAuth('ИИ-генератор доступен только зарегистрированным пользователям.','gen',action);return false;}
-function goToAuth(reason,after,pending){pendingAuthReason=reason||'';authAfterScreen=after||'title';pendingAuthAction=pending||null;authBackScreen=currentScreen!=='auth'?currentScreen:(authBackScreen||'title');authMode='register';showScreen('auth');renderAuth();}
+/* ============================================================
+   ХРАНИЛИЩА
+   ============================================================ */
+const PROJECT_KEY = 'novel_studio_project_v1';
+const LIBRARY_MY_KEY = 'novel_studio_my_novels_v1';
+const LIBRARY_PUBLIC_KEY = 'novel_studio_public_novels_v1';
+const PROFILE_KEY = 'novel_studio_profile_v1';
+const ACTION_LOG_KEY = 'novel_studio_action_log_v1';
+const AI_KEY = 'novel_studio_ai_key_v1';
 
-/* ---------- Плеер ---------- */
-const player={currentSceneId:null,stats:{},history:[],finished:false};
-function resetPlayerState(){player.stats={};PROJECT.stats.forEach(s=>{player.stats[s.id]=s.value;});player.currentSceneId=PROJECT.meta.startScene||(PROJECT.scenes[0]&&PROJECT.scenes[0].id);player.finished=false;const eb=$('#endBanner');if(eb)eb.classList.remove('show');}
-function getScene(id){return PROJECT.scenes.find(s=>s.id===id)||null;}
-let flashedDir=1;
-function renderRPG(flashed=null){const bar=$('#rpgBar');bar.innerHTML='';PROJECT.stats.forEach(st=>{const val=player.stats[st.id]??st.value;const max=Math.max(1,st.max||100);const pct=clamp((val/max)*100,0,100);const el=document.createElement('div');el.className='stat'+(flashed===st.id?' flash-'+(flashedDir>0?'up':'down'):'');el.innerHTML=`<div class="stat-bar"><i style="width:${pct}%"></i></div><div><div class="stat-name">${escapeHtml(st.name)}</div><div class="stat-val${flashed===st.id?' pulse':''}">${val}</div></div>`;bar.appendChild(el);});}
-function imageKey(kind,prompt){if(!prompt)return '';return kind+':'+prompt.trim().toLowerCase().slice(0,120);}
-function resolveSceneImageUrl(scene,field){const obj=scene[field];if(!obj)return '';if(obj.idbKey&&runtimeImageUrls.has(obj.idbKey))return runtimeImageUrls.get(obj.idbKey);const key=imageKey(field==='bg'?'bg':'char',obj.prompt);if(key&&PROJECT.images[key])return PROJECT.images[key];if(obj.url)return obj.url;return '';}
-let activeBg='A';
-function setBackground(scene){const nextId=activeBg==='A'?'B':'A';const nextEl=$('#bgLayer'+nextId);const curEl=$('#bgLayer'+activeBg);if(!nextEl||!curEl)return;const imgUrl=resolveSceneImageUrl(scene,'bg');if(imgUrl)nextEl.style.backgroundImage=`url("${imgUrl}")`;else nextEl.style.backgroundImage='linear-gradient(160deg,#141a26,#0a0d13)';void nextEl.offsetWidth;nextEl.classList.add('active');curEl.classList.remove('active');activeBg=nextId;}
-let portraitToken=0;
-function setPortrait(scene){const img=$('#portrait');const token=++portraitToken;const src=resolveSceneImageUrl(scene,'portrait');if(!src){img.classList.remove('visible');return;}if(img.getAttribute('src')===src&&img.classList.contains('visible'))return;img.classList.remove('visible');const pre=new Image();pre.onload=()=>{if(token!==portraitToken)return;img.src=src;requestAnimationFrame(()=>img.classList.add('visible'));};pre.onerror=()=>{if(token===portraitToken)img.classList.remove('visible');};pre.src=src;}
-function renderScene(sceneId){const scene=getScene(sceneId);if(!scene){toast('Сцена не найдена: '+sceneId);return;}player.currentSceneId=sceneId;player.history.push(sceneId);$('#sceneTitle').textContent=scene.title||'Сцена';$('#speaker').textContent=scene.speaker||'';$('#dialogText').textContent=scene.text||'';setBackground(scene);setPortrait(scene);renderRPG();const db=$('#dialogBox');if(db){db.style.animation='none';void db.offsetWidth;db.style.animation='';}if(scene.isEnding){renderChoices(scene);showEnding(scene);return;}const eb=$('#endBanner');if(eb)eb.classList.remove('show');renderChoices(scene);}
-function renderChoices(scene){const box=$('#choices');box.innerHTML='';const choices=scene.choices||[];if(!choices.length)return;choices.forEach((ch,i)=>{const req=ch.require||{stat:'',min:0};const locked=req.stat&&req.min>0&&(player.stats[req.stat]??0)<req.min;const btn=document.createElement('button');btn.className='choice'+(locked?' locked':'');btn.style.animationDelay=(i*.07)+'s';const td=document.createElement('div');td.textContent=ch.text||'(без текста)';btn.appendChild(td);const meta=document.createElement('div');meta.className='choice-meta';if(locked){const sn=(PROJECT.stats.find(s=>s.id===req.stat)||{}).name||req.stat;const r=document.createElement('span');r.className='req';r.textContent=`🔒 Требуется ${sn} ≥ ${req.min}`;meta.appendChild(r);}(ch.effects||[]).forEach(ef=>{if(!ef.stat||!ef.delta)return;const sn=(PROJECT.stats.find(s=>s.id===ef.stat)||{}).name||ef.stat;const sp=document.createElement('span');sp.className=ef.delta>0?'delta-up':'delta-down';sp.textContent=`${sn} ${ef.delta>0?'+':''}${ef.delta}`;meta.appendChild(sp);});btn.appendChild(meta);if(locked)btn.disabled=true;else btn.addEventListener('click',()=>chooseOption(ch));box.appendChild(btn);});}
-function chooseOption(choice){if(player.finished)return;let flashed=null,dir=1;(choice.effects||[]).forEach(ef=>{if(!ef.stat||!ef.delta)return;const st=PROJECT.stats.find(s=>s.id===ef.stat);const max=st?Math.max(1,st.max||100):100;const cur=player.stats[ef.stat]??0;player.stats[ef.stat]=clamp(cur+ef.delta,0,max);flashed=ef.stat;dir=ef.delta>0?1:-1;});if(flashed){flashedDir=dir;renderRPG(flashed);setTimeout(()=>renderRPG(),750);}if(choice.next)renderScene(choice.next);else toast('У варианта нет перехода');}
-function showEnding(scene){player.finished=true;const eb=$('#endBanner');const card=$('#endCard');const type=scene.endingType||'neutral';card.className='end-card '+type;const titles={good:'✨ Хорошая концовка',bad:'💀 Плохая концовка',secret:'🔮 Секретная концовка',neutral:'⚖ Нейтральная концовка'};$('#endTitle').textContent=titles[type]||'Концовка';$('#endDesc').textContent=scene.text||'';eb.classList.add('show');}
-function startPlayer(){resetPlayerState();const start=PROJECT.meta.startScene||(PROJECT.scenes[0]&&PROJECT.scenes[0].id);if(!start){toast('Нет сцен');return;}renderScene(start);}
+let PROJECT = null;
+let CURRENT_SCENE_ID = null;
+let aiApiKey = '';
+let genState = { generating: false };
 
-/* ---------- Title ---------- */
-function renderStars(rating){let h='<span class="stars">';for(let i=0;i<5;i++){const fill=clamp(rating-i,0,1);h+=`<span class="star-wrap"><span class="star-bg">★</span><span class="star-fill" style="width:${fill*100}%">★</span></span>`;}return h+'</span>';}
-function previewStars(n){const stars=$$('.rate-star');const my=getMyRating(CURRENT_ID);stars.forEach((s,idx)=>{const val=idx+1;const filled=n>0?val<=n:val<=my;s.classList.toggle('filled',filled);});}
-function renderTitleRate(){const el=$('#titleRate');if(!el)return;const user=getCurrentUser();if(!user){el.innerHTML=`<button class="btn ghost small" id="rateLoginBtn">🔑 Войти, чтобы оценить</button><span class="rate-hint">Оценки и прочтения засчитываются только зарегистрированным пользователям</span>`;const b=$('#rateLoginBtn');if(b)b.onclick=()=>openAuth('login');return;}const my=getMyRating(CURRENT_ID);let sh='';for(let i=1;i<=5;i++)sh+=`<button class="rate-star ${i<=my?'filled':''}" data-star="${i}" type="button">★</button>`;el.innerHTML=`<div class="rate-stars">${sh}</div><span class="rate-hint">${my?'Ваша оценка: '+my+' ★':'Поставьте оценку этой новелле'}</span>`;$$('.rate-star',el).forEach(st=>{st.onmouseover=()=>previewStars(+st.dataset.star);st.onmouseout=()=>previewStars(0);st.onclick=()=>{rateNovel(CURRENT_ID,user.id,+st.dataset.star);renderTitle();toast('Оценка сохранена: '+st.dataset.star+' ★');};});}
-function renderTitle(){if(!PROJECT)return;const meta=PROJECT.meta||{};$('#titleName').textContent=meta.title||'Без названия';$('#titleAuthor').textContent=meta.author?'Автор: '+meta.author:'';const de=$('#titleDesc');if(meta.description){de.textContent=meta.description;de.classList.remove('hidden');}else{de.classList.add('hidden');de.textContent='';}const rEl=$('#titleRating');const r=getNovelRating(CURRENT_ID);if(r.count>0){rEl.innerHTML=renderStars(r.avg)+`<span class="num">${r.avg.toFixed(1)}</span><span style="color:var(--muted);font-weight:500">(${r.count})</span>`;}else{rEl.innerHTML='<span style="color:var(--muted);font-weight:500">Пока нет оценок</span>';}const pEl=$('#titlePlays');const pl=getNovelPlays(CURRENT_ID);if(pl>0){pEl.innerHTML=`<span class="eye">👁</span> <span class="num">${pl}</span> <span style="color:var(--muted);font-weight:500">${plural(pl,['прочтение','прочтения','прочтений'])}</span>`;}else{pEl.innerHTML='<span style="color:var(--muted);font-weight:500">Ещё никто не читал — стань первым</span>';}if(meta.isPublic){$('#titleAuthor').innerHTML+=`<span class="pub-badge">🌐 Опубликовано</span>`;}const first=PROJECT.scenes.find(s=>s.id===meta.startScene)||PROJECT.scenes[0];const bgUrl=first?resolveSceneImageUrl(first,'bg'):'';const bgEl=$('#titleBg');bgEl.style.backgroundImage=bgUrl?`url("${bgUrl}")`:'linear-gradient(160deg,#1a2030,#0a0d13)';renderTitleRate();}
+let MY_NOVELS = [];
+let PUBLIC_NOVELS = [];   // локальный кэш общей библиотеки
+let libraryTab = 'my';
+let librarySearch = '';
+let libraryTagFilter = '';
+let editingNovelId = null;
 
-/* ---------- Auth ---------- */
-function openAuth(mode){authMode=mode||'login';authBackScreen=currentScreen!=='auth'?currentScreen:(authBackScreen||'title');authAfterScreen=authBackScreen;pendingAuthAction=null;pendingAuthReason='';showScreen('auth');renderAuth();}
-function renderAuth(){$$('.auth-tab').forEach(t=>t.classList.toggle('active',t.dataset.authTab===authMode));const p2=$('#authPass2Wrap');if(p2)p2.classList.toggle('hidden',authMode!=='register');const sb=$('#authSubmit');if(sb)sb.textContent=authMode==='login'?'Войти':'Зарегистрироваться';const err=$('#authError');if(err)err.textContent='';const rEl=$('#authReason');if(rEl){if(pendingAuthReason){rEl.textContent=pendingAuthReason;rEl.classList.remove('hidden');}else rEl.classList.add('hidden');}resetPasswordEyes();}
-function resetPasswordEyes(){$$('.eye-btn').forEach(b=>{const inp=document.getElementById(b.dataset.eye);if(inp){inp.type='password';b.textContent='👁';}});}
-async function handleAuthSubmit(e){e.preventDefault();const login=($('#authLogin').value||'').trim();const pass=$('#authPass').value||'';const errEl=$('#authError');if(!login||login.length<3){errEl.textContent='Логин минимум 3 символа';return;}if(!pass||pass.length<4){errEl.textContent='Пароль минимум 4 символа';return;}if(authMode==='register'){const p2=$('#authPass2').value||'';if(pass!==p2){errEl.textContent='Пароли не совпадают';return;}if(USERS.some(u=>u.loginLower===login.toLowerCase())){errEl.textContent='Такой логин уже занят';return;}const salt=randomHex(16);const hash=await hashPassword(pass,salt);const user={id:uid('user'),login,loginLower:login.toLowerCase(),salt,hash,avatar:'',genres:[],createdAt:Date.now()};USERS.push(user);saveUsers();setSession(user.id);toast('✓ Добро пожаловать, '+login);}else{const user=USERS.find(u=>u.loginLower===login.toLowerCase());if(!user){errEl.textContent='Пользователь не найден';return;}const hash=await hashPassword(pass,user.salt);if(hash!==user.hash){errEl.textContent='Неверный пароль';return;}setSession(user.id);toast('✓ Вход выполнен: '+user.login);}$('#authPass').value='';$('#authPass2').value='';pendingAuthReason='';if(pendingAuthAction){const fn=pendingAuthAction;pendingAuthAction=null;fn();}else showScreen(authAfterScreen||'title');}
-function refreshUserUI(){const area=$('#userArea');if(!area)return;const u=getCurrentUser();if(u){const av=u.avatar?`<img src="${u.avatar}" alt="">`:'👤';area.innerHTML=`<span class="user-chip" id="userChip" title="${escapeAttr(u.login)}">${av} ${escapeHtml(u.login)}</span><button class="btn small" id="btnLogout">Выйти</button>`;const chip=$('#userChip');if(chip)chip.onclick=openProfile;const b=$('#btnLogout');if(b)b.onclick=logout;}else{const badges=[];if(!TRIALS.editUsed)badges.push('✎');if(!TRIALS.genUsed)badges.push('✦');const tb=badges.length?`<span class="user-chip trial" title="Пробные попытки">🎁 ${badges.join(' ')}</span>`:'';area.innerHTML=`${tb}<button class="btn small primary" id="btnLogin">🔑 Войти</button>`;const b=$('#btnLogin');if(b)b.onclick=()=>openAuth('login');}}
+let PROFILE = { loggedIn: false, name: '' };
+let ACTION_LOG = [];
 
-/* ---------- Profile ---------- */
-function openProfile(){const u=getCurrentUser();if(!u){openAuth('login');return;}showScreen('profile');renderProfile();}
-function renderProfile(){const u=getCurrentUser();if(!u)return;$('#profileLogin').value=u.login||'';$('#profilePass').value='';$('#profilePass2').value='';const av=$('#profileAvatar');if(u.avatar)av.src=u.avatar;else av.removeAttribute('src');const gc=$('#profileGenres');const opts=['Фэнтези','Киберпанк','Детектив','Хоррор','Постапокалипсис','Романтика'];const sel=new Set(u.genres||[]);gc.innerHTML=opts.map(o=>`<label><input type="checkbox" value="${o}" ${sel.has(o)?'checked':''}>${o}</label>`).join('');$('#profileError').textContent='';resetPasswordEyes();}
-async function saveProfile(){const u=getCurrentUser();if(!u)return;const err=$('#profileError');const newLogin=$('#profileLogin').value.trim();if(!newLogin||newLogin.length<3){err.textContent='Логин минимум 3 символа';return;}const lower=newLogin.toLowerCase();if(USERS.some(x=>x.id!==u.id&&x.loginLower===lower)){err.textContent='Логин уже занят';return;}const p1=$('#profilePass').value||'';const p2=$('#profilePass2').value||'';if(p1||p2){if(p1.length<4){err.textContent='Пароль минимум 4 символа';return;}if(p1!==p2){err.textContent='Пароли не совпадают';return;}const salt=randomHex(16);u.salt=salt;u.hash=await hashPassword(p1,salt);}u.login=newLogin;u.loginLower=lower;const genres=[];$$('#profileGenres input:checked').forEach(cb=>genres.push(cb.value));u.genres=genres;saveUsers();refreshUserUI();toast('✓ Профиль сохранён');$('#profilePass').value='';$('#profilePass2').value='';}
-async function handleAvatarUpload(file){const u=getCurrentUser();if(!u)return;if(!file.type.startsWith('image/')){toast('Не изображение');return;}try{const blob=await compressImageFile(file,{maxWidth:128,maxHeight:128,quality:0.8,format:'image/jpeg'});const dataUrl=await blobToDataUrl(blob);u.avatar=dataUrl;saveUsers();const av=$('#profileAvatar');av.src=dataUrl;refreshUserUI();toast('✓ Аватар обновлён');}catch(e){toast('Ошибка аватара: '+e.message);}}
+/* ============================================================
+   НОРМАЛИЗАЦИЯ ПРОЕКТА
+   ============================================================ */
+function normalizeProject(p) {
+  if (!p || !p.meta) p = { meta: {} };
+  if (!p.meta.title) p.meta.title = 'Без названия';
+  if (p.meta.author === undefined) p.meta.author = '';
+  if (p.meta.description === undefined) p.meta.description = '';
+  if (p.meta.startScene === undefined) p.meta.startScene = '';
+  if (p.meta.rpgEnabled === undefined) p.meta.rpgEnabled = true;
+  if (!Array.isArray(p.meta.tags)) p.meta.tags = [];
+  if (!Array.isArray(p.stats)) p.stats = [];
+  if (!Array.isArray(p.scenes)) p.scenes = [];
 
-/* ---------- Author ---------- */
-let editingSceneId=null;
-function renderAuthor(){renderSceneList();renderAuthorEditor();}
-function renderSceneList(){const list=$('#sceneList');list.innerHTML='';PROJECT.scenes.forEach(sc=>{const el=document.createElement('div');el.className='scene-item'+(sc.id===editingSceneId?' active':'');let tags='';if(sc.isEnding){const map={good:'end-good',bad:'end-bad',secret:'end-secret',neutral:'end-neutral'};const label={good:'Хорошая',bad:'Плохая',secret:'Секретная',neutral:'Нейтральная'};tags+=`<span class="tag ${map[sc.endingType]||''}">${label[sc.endingType]||'Финал'}</span>`;}if(sc.id===PROJECT.meta.startScene)tags+='<span class="tag">Старт</span>';el.innerHTML=`<div class="si-title">${escapeHtml(sc.title||'Без названия')}</div><div class="si-sub">${escapeHtml(sc.speaker||'')}</div><div class="si-tags">${tags}</div>`;el.addEventListener('click',()=>{editingSceneId=sc.id;renderAuthor();});list.appendChild(el);});}
-function renderCustomImageBlock(scene,field){const obj=scene[field]||{};const idbKey=obj.idbKey;const has=!!idbKey&&runtimeImageUrls.has(idbKey);let url='',label='',kind='';if(has){url=runtimeImageUrls.get(idbKey);label='✓ Своё изображение'+(obj.fileName?': '+obj.fileName:'');kind='custom';}else if(idbKey){label='⚠ Файл не найден';kind='missing';}else{const key=imageKey(field==='bg'?'bg':'char',obj.prompt);if(key&&PROJECT.images[key]){url=PROJECT.images[key];label='ИИ-картинка (по промпту)';kind='ai';}else if(obj.url){url=obj.url;label='URL';kind='url';}}const ss=obj.size?(obj.size>1048576?(obj.size/1048576).toFixed(2)+' МБ':Math.max(1,Math.round(obj.size/1024))+' КБ'):'';let h='<div class="custom-image-block">';h+=`<h4>${field==='bg'?'🖼 Своё изображение фона':'👤 Свой портрет'}</h4>`;if(url){h+=`<div class="custom-preview"><img src="${url}" alt=""><div class="custom-info"><div class="custom-name">${escapeHtml(label)}${ss?' <span style="color:var(--muted);font-weight:400">('+ss+')</span>':''}</div><div class="custom-actions"><button class="btn small" data-upload-field="${field}">📁 ${kind==='custom'?'Заменить':'Загрузить своё'}</button>${kind==='custom'?`<button class="btn small danger" data-clear-field="${field}">✕ Убрать</button>`:''}</div></div></div>`;}else if(kind==='missing'){h+=`<div style="color:var(--warn);font-size:12px;margin-bottom:8px">⚠ Файл не найден.</div><div class="custom-actions"><button class="btn small primary" data-upload-field="${field}">📁 Загрузить заново</button><button class="btn small danger" data-clear-field="${field}">✕ Убрать</button></div>`;}else{h+=`<div style="color:var(--muted);font-size:12px;margin-bottom:8px">Своё изображение (PNG/JPG).</div><div class="custom-actions"><button class="btn small primary" data-upload-field="${field}">📁 Загрузить изображение</button></div>`;}return h+'</div>';}
-function renderAuthorEditor(){const box=$('#authorEditor');box.innerHTML='';if(!getCurrentUser()&&editTrialActive){const b=document.createElement('div');b.className='trial-banner';b.innerHTML='🎁 <b>Пробный режим</b> — единственная попытка редактирования. <button class="btn small primary" id="trialAuthBtn">Зарегистрироваться</button>';box.appendChild(b);const btn=$('#trialAuthBtn',b);if(btn)btn.onclick=()=>goToAuth('Зарегистрируйтесь, чтобы не потерять изменения.','author',null);}
-const metaCard=document.createElement('div');metaCard.className='card';const r=getNovelRating(CURRENT_ID);const pl=getNovelPlays(CURRENT_ID);metaCard.innerHTML=`<h3>⚙ Настройки проекта</h3><div class="row"><div class="field"><label>Название</label><input type="text" id="metaTitle" value="${escapeAttr(PROJECT.meta.title||'')}"></div><div class="field"><label>Автор</label><input type="text" id="metaAuthor" value="${escapeAttr(PROJECT.meta.author||'')}"></div></div><div class="field"><label>Короткое описание</label><textarea id="metaDesc">${escapeHtml(PROJECT.meta.description||'')}</textarea></div><div class="field"><label>Статистика (рассчитывается автоматически)</label><div style="font-size:13px;color:var(--muted)">★ ${r.avg.toFixed(1)} (${r.count} оценок) · 👁 ${pl} прочтений · ${PROJECT.meta.isPublic?'🌐 Опубликовано':'не опубликовано'}</div></div><div class="field"><label>Стартовая сцена</label><select id="metaStart">${PROJECT.scenes.map(s=>`<option value="${s.id}" ${s.id===PROJECT.meta.startScene?'selected':''}>${escapeHtml(s.title||s.id)}</option>`).join('')}</select></div>`;box.appendChild(metaCard);
-const statsCard=document.createElement('div');statsCard.className='card';statsCard.innerHTML='<h3>📊 Характеристики</h3><div id="statsList"></div><button class="btn small" id="btnAddStat">+ Характеристика</button>';box.appendChild(statsCard);
-const scene=getScene(editingSceneId);if(scene){const sc=document.createElement('div');sc.className='card';sc.innerHTML=`<h3>🎬 Сцена: ${escapeHtml(scene.title||'Без названия')}</h3><div class="row"><div class="field"><label>Заголовок</label><input type="text" id="scTitle" value="${escapeAttr(scene.title||'')}"></div><div class="field"><label>Говорящий</label><input type="text" id="scSpeaker" value="${escapeAttr(scene.speaker||'')}"></div></div><div class="field"><label>Текст</label><textarea id="scText">${escapeHtml(scene.text||'')}</textarea></div><div class="row"><div class="field"><label>ID</label><input type="text" value="${escapeAttr(scene.id)}" disabled></div><div class="field"><label>Тип финала</label><select id="scEndingType"><option value="none" ${!scene.isEnding?'selected':''}>Не финал</option><option value="good" ${scene.endingType==='good'?'selected':''}>Хорошая</option><option value="bad" ${scene.endingType==='bad'?'selected':''}>Плохая</option><option value="secret" ${scene.endingType==='secret'?'selected':''}>Секретная</option><option value="neutral" ${scene.endingType==='neutral'?'selected':''}>Нейтральная</option></select></div></div><div class="chk"><input type="checkbox" id="scIsEnding" ${scene.isEnding?'checked':''}><label for="scIsEnding">Финальная сцена</label></div><div class="custom-image-block"><h4>🌄 Фон сцены</h4><div class="field"><label>Промпт фона</label><input type="text" id="scBgPrompt" value="${escapeAttr((scene.bg&&scene.bg.prompt)||'')}"></div><div class="field"><label>URL фона</label><input type="text" id="scBgUrl" value="${escapeAttr((scene.bg&&scene.bg.url)||'')}"></div>${renderCustomImageBlock(scene,'bg')}</div><div class="custom-image-block"><h4>🧑 Портрет</h4><div class="field"><label>Промпт портрета</label><input type="text" id="scCharPrompt" value="${escapeAttr((scene.portrait&&scene.portrait.prompt)||'')}"></div><div class="field"><label>URL портрета</label><input type="text" id="scCharUrl" value="${escapeAttr((scene.portrait&&scene.portrait.url)||'')}"></div>${renderCustomImageBlock(scene,'portrait')}</div>`;box.appendChild(sc);
-if(!scene.isEnding){const ch=document.createElement('div');ch.className='card';ch.innerHTML='<h3>💬 Варианты ответа</h3><div id="choicesEdit"></div><button class="btn small" id="btnAddChoice">+ Вариант</button>';box.appendChild(ch);renderChoicesEditor(scene,$('#choicesEdit',ch));}}else{const e=document.createElement('div');e.className='card';e.innerHTML='<p style="color:var(--muted)">Выберите сцену слева или создайте новую.</p>';box.appendChild(e);}
-bindAuthorEvents();renderStatsEditor($('#statsList'));}
-function renderStatsEditor(c){if(!c)return;c.innerHTML='';PROJECT.stats.forEach((st,idx)=>{const row=document.createElement('div');row.className='row';row.style.marginBottom='8px';row.innerHTML=`<div class="field" style="margin:0"><label>ID</label><input type="text" value="${escapeAttr(st.id)}" data-stat-id="${idx}" class="stat-id"></div><div class="field" style="margin:0"><label>Название</label><input type="text" value="${escapeAttr(st.name)}" data-stat-name="${idx}" class="stat-name-input"></div><div class="field" style="margin:0"><label>Старт</label><input type="number" min="0" value="${st.value}" data-stat-value="${idx}" class="stat-value"></div><div class="field" style="margin:0"><label>Макс (≥1)</label><input type="number" min="1" value="${st.max}" data-stat-max="${idx}" class="stat-max"></div>`;c.appendChild(row);});}
-function renderChoicesEditor(scene,c){if(!c)return;c.innerHTML='';(scene.choices||[]).forEach((ch,ci)=>{const el=document.createElement('div');el.className='choice-edit';el.dataset.choiceIndex=ci;const chips=(ch.effects||[]).map((ef,ei)=>`<div class="delta-chip" data-effect-index="${ei}"><select class="ef-stat">${PROJECT.stats.map(s=>`<option value="${s.id}" ${s.id===ef.stat?'selected':''}>${escapeHtml(s.name)}</option>`).join('')}</select><input type="number" class="ef-delta" value="${ef.delta}" step="1"></div>`).join('');el.innerHTML=`<div class="ce-head"><span class="ce-title">Вариант ${ci+1}</span><button class="btn small danger" data-remove-choice="${ci}">✕</button></div><div class="field"><label>Текст</label><input type="text" class="ch-text" value="${escapeAttr(ch.text||'')}"></div><div class="row"><div class="field"><label>Требуемый навык</label><select class="ch-req-stat">${['',...PROJECT.stats.map(s=>s.id)].map(id=>`<option value="${id}" ${id===(ch.require&&ch.require.stat)?'selected':''}>${id?escapeHtml((PROJECT.stats.find(s=>s.id===id)||{}).name||id):'— Нет —'}</option>`).join('')}</select></div><div class="field"><label>Мин. значение</label><input type="number" class="ch-req-min" value="${(ch.require&&ch.require.min)||0}"></div></div><div class="field"><label>Переход</label><select class="ch-next">${PROJECT.scenes.map(s=>`<option value="${s.id}" ${s.id===ch.next?'selected':''}>${escapeHtml(s.title||s.id)}</option>`).join('')}</select></div><div class="field"><label>Эффекты</label><div class="delta-row">${chips||'<span style="color:var(--muted);font-size:12px">Нет эффектов</span>'}</div><button class="btn small" data-add-effect="${ci}" style="margin-top:6px">+ Эффект</button></div>`;c.appendChild(el);});}
-async function compressImageFile(file,opts){return new Promise((res,rej)=>{const img=new Image();const url=URL.createObjectURL(file);img.onload=()=>{try{const{maxWidth=1024,maxHeight=1024,quality=0.82,format='image/webp'}=opts||{};if(img.width>12000||img.height>12000){URL.revokeObjectURL(url);rej(new Error('Слишком большое изображение'));return;}const scale=Math.min(1,maxWidth/img.width,maxHeight/img.height);const w=Math.max(1,Math.round(img.width*scale));const h=Math.max(1,Math.round(img.height*scale));const cv=document.createElement('canvas');cv.width=w;cv.height=h;const ctx=cv.getContext('2d');ctx.drawImage(img,0,0,w,h);URL.revokeObjectURL(url);cv.toBlob(b=>{if(!b){rej(new Error('Не удалось сжать'));return;}res(b);},format,quality);}catch(e){URL.revokeObjectURL(url);rej(e);}};img.onerror=()=>{URL.revokeObjectURL(url);rej(new Error('Не удалось прочитать файл'));};img.src=url;});}
-function blobToDataUrl(blob){return new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(r.result);r.onerror=()=>rej(new Error('Ошибка чтения'));r.readAsDataURL(blob);});}
-async function handleUpload(file,sceneId,field){const scene=getScene(sceneId);if(!scene)return;if(!file.type.startsWith('image/')){toast('Это не изображение');return;}if(file.size>20*1024*1024){toast('Файл слишком большой');return;}try{const isBg=field==='bg';const blob=await compressImageFile(file,{maxWidth:isBg?1280:700,maxHeight:isBg?800:1000,quality:0.82,format:'image/webp'});const oldKey=scene[field]&&scene[field].idbKey;if(oldKey){try{await idbDel(oldKey);}catch(e){}if(runtimeImageUrls.has(oldKey)){try{URL.revokeObjectURL(runtimeImageUrls.get(oldKey));}catch(e){}runtimeImageUrls.delete(oldKey);}}scene[field]=scene[field]||{};if(idbAvailable){const nk='user_'+field+'_'+uid();await idbPut(nk,blob);runtimeImageUrls.set(nk,URL.createObjectURL(blob));scene[field].idbKey=nk;scene[field].fileName=file.name;scene[field].size=blob.size;}else{const du=await blobToDataUrl(blob);scene[field].idbKey='';scene[field].url=du;scene[field].fileName=file.name;scene[field].size=blob.size;}saveProject(true);renderAuthorEditor();toast('✓ Изображение загружено');}catch(e){toast('Ошибка загрузки: '+e.message);}}
-async function handleClearImage(sceneId,field){const scene=getScene(sceneId);if(!scene||!scene[field])return;const k=scene[field].idbKey;if(k){try{await idbDel(k);}catch(e){}if(runtimeImageUrls.has(k)){try{URL.revokeObjectURL(runtimeImageUrls.get(k));}catch(e){}runtimeImageUrls.delete(k);}}scene[field].idbKey='';scene[field].fileName='';scene[field].size=0;saveProject(true);renderAuthorEditor();toast('Изображение убрано');}
-function triggerUpload(sceneId,field){const inp=document.createElement('input');inp.type='file';inp.accept='image/png,image/jpeg,image/webp,image/gif';inp.style.display='none';inp.onchange=e=>{const f=e.target.files&&e.target.files[0];if(f)handleUpload(f,sceneId,field);setTimeout(()=>inp.remove(),100);};document.body.appendChild(inp);inp.click();}
-function bindAuthorEvents(){const mt=$('#metaTitle');if(mt)mt.oninput=e=>{PROJECT.meta.title=e.target.value;saveProject();};const ma=$('#metaAuthor');if(ma)ma.oninput=e=>{PROJECT.meta.author=e.target.value;saveProject();};const md=$('#metaDesc');if(md)md.oninput=e=>{PROJECT.meta.description=e.target.value;saveProject();};const ms=$('#metaStart');if(ms)ms.onchange=e=>{PROJECT.meta.startScene=e.target.value;saveProject();renderSceneList();};
-const addStat=$('#btnAddStat');if(addStat)addStat.onclick=()=>{const id='stat_'+uid();PROJECT.stats.push({id,name:'Новая характеристика',value:10,max:50});saveProject();renderAuthorEditor();};
-$$('.stat-id').forEach(inp=>inp.oninput=e=>{const idx=+e.target.dataset.statId;const oldId=PROJECT.stats[idx].id;const newId=e.target.value.trim()||oldId;PROJECT.stats[idx].id=newId;PROJECT.scenes.forEach(sc=>(sc.choices||[]).forEach(ch=>{if(ch.require&&ch.require.stat===oldId)ch.require.stat=newId;(ch.effects||[]).forEach(ef=>{if(ef.stat===oldId)ef.stat=newId;});}));saveProject();});
-$$('.stat-name-input').forEach(inp=>inp.oninput=e=>{const idx=+e.target.dataset.statName;PROJECT.stats[idx].name=e.target.value;saveProject();renderRPG();});
-$$('.stat-value').forEach(inp=>inp.oninput=e=>{const idx=+e.target.dataset.statValue;const max=Math.max(1,PROJECT.stats[idx].max||100);let v=+e.target.value||0;v=clamp(v,0,max);e.target.value=v;PROJECT.stats[idx].value=v;saveProject();});
-$$('.stat-max').forEach(inp=>inp.oninput=e=>{const idx=+e.target.dataset.statMax;let m=Math.floor(+e.target.value)||1;if(m<1)m=1;e.target.value=m;PROJECT.stats[idx].max=m;if(PROJECT.stats[idx].value>m)PROJECT.stats[idx].value=m;saveProject();renderAuthorEditor();});
-const scene=getScene(editingSceneId);if(!scene)return;
-const setField=(sel,fn)=>{const el=$(sel);if(el)el.oninput=e=>{fn(e.target.value);saveProject();renderSceneList();};};
-setField('#scTitle',v=>scene.title=v);setField('#scSpeaker',v=>scene.speaker=v);
-const scText=$('#scText');if(scText)scText.oninput=e=>{scene.text=e.target.value;saveProject();};
-const scEnd=$('#scEndingType');if(scEnd)scEnd.onchange=e=>{scene.endingType=e.target.value;scene.isEnding=e.target.value!=='none';saveProject();renderAuthorEditor();};
-const scIs=$('#scIsEnding');if(scIs)scIs.onchange=e=>{scene.isEnding=e.target.checked;if(!scene.isEnding)scene.endingType='none';saveProject();renderAuthorEditor();};
-setField('#scBgPrompt',v=>{scene.bg=scene.bg||{};scene.bg.prompt=v;});setField('#scBgUrl',v=>{scene.bg=scene.bg||{};scene.bg.url=v;});setField('#scCharPrompt',v=>{scene.portrait=scene.portrait||{};scene.portrait.prompt=v;});setField('#scCharUrl',v=>{scene.portrait=scene.portrait||{};scene.portrait.url=v;});
-$$('[data-upload-field]').forEach(b=>b.onclick=e=>triggerUpload(scene.id,e.currentTarget.dataset.uploadField));
-$$('[data-clear-field]').forEach(b=>b.onclick=e=>handleClearImage(scene.id,e.currentTarget.dataset.clearField));
-const addCh=$('#btnAddChoice');if(addCh)addCh.onclick=()=>{scene.choices=scene.choices||[];const other=PROJECT.scenes.find(s=>s.id!==scene.id);scene.choices.push({id:uid('c'),text:'Новый вариант',require:{stat:'',min:0},effects:[],next:other?other.id:scene.id});saveProject();renderAuthorEditor();};
-$$('[data-remove-choice]').forEach(b=>b.onclick=e=>{const ci=+e.target.dataset.removeChoice;scene.choices.splice(ci,1);saveProject();renderAuthorEditor();});
-$$('.ch-text').forEach(inp=>inp.oninput=e=>{const ci=+inp.closest('.choice-edit').dataset.choiceIndex;scene.choices[ci].text=e.target.value;saveProject();});
-$$('.ch-req-stat').forEach(s=>s.onchange=e=>{const ci=+s.closest('.choice-edit').dataset.choiceIndex;scene.choices[ci].require=scene.choices[ci].require||{};scene.choices[ci].require.stat=e.target.value;saveProject();});
-$$('.ch-req-min').forEach(inp=>inp.oninput=e=>{const ci=+inp.closest('.choice-edit').dataset.choiceIndex;scene.choices[ci].require=scene.choices[ci].require||{};scene.choices[ci].require.min=+e.target.value||0;saveProject();});
-$$('.ch-next').forEach(s=>s.onchange=e=>{const ci=+s.closest('.choice-edit').dataset.choiceIndex;scene.choices[ci].next=e.target.value;saveProject();});
-$$('.ef-stat').forEach(s=>s.onchange=e=>{const ci=+s.closest('.choice-edit').dataset.choiceIndex;const ei=+s.closest('.delta-chip').dataset.effectIndex;scene.choices[ci].effects[ei].stat=e.target.value;saveProject();});
-$$('.ef-delta').forEach(inp=>inp.oninput=e=>{const ci=+inp.closest('.choice-edit').dataset.choiceIndex;const ei=+inp.closest('.delta-chip').dataset.effectIndex;scene.choices[ci].effects[ei].delta=+e.target.value||0;saveProject();});
-$$('[data-add-effect]').forEach(b=>b.onclick=e=>{const ci=+e.target.dataset.addEffect;scene.choices[ci].effects=scene.choices[ci].effects||[];scene.choices[ci].effects.push({stat:PROJECT.stats[0]?PROJECT.stats[0].id:'',delta:0});saveProject();renderAuthorEditor();});}
-function exportProject(){const data=JSON.stringify(PROJECT,null,2);const blob=new Blob([data],{type:'application/json'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=(PROJECT.meta.title||'novel').replace(/[^\w\u0400-\u04FF-]+/g,'_')+'.json';a.click();URL.revokeObjectURL(url);toast('⭳ Проект экспортирован');}
-function importProjectFile(file){const r=new FileReader();r.onload=async e=>{try{const p=JSON.parse(e.target.result);if(!p.meta||!Array.isArray(p.scenes))throw new Error('Неверный формат');p.images=p.images||{};p.stats=Array.isArray(p.stats)?p.stats:[];p.meta.description=p.meta.description||'';p.meta.rating=0;p.meta.ratingCount=0;p.meta.plays=0;p.meta.isPublic=false;p.meta.createdBy=getCurrentUser()?getCurrentUser().id:'';p.scenes.forEach(sc=>{['bg','portrait'].forEach(f=>{sc[f]=sc[f]||{};if(sc[f].idbKey===undefined)sc[f].idbKey='';if(sc[f].fileName===undefined)sc[f].fileName='';if(sc[f].size===undefined)sc[f].size=0;});});const id=uid('novel');saveProjectById(p,id);LIBRARY.push(makeMeta(id,p));saveLibraryMeta();await openProject(id);toast('⭱ Новелла импортирована');}catch(err){toast('⚠ Ошибка импорта: '+err.message);}};r.readAsText(file);}
+  p.stats.forEach(st => {
+    if (st.value === undefined) st.value = 0;
+    if (!st.max || st.max < 1) st.max = 100;
+  });
 
-/* ---------- GEN ---------- */
-const GEN_STEPS=['Жанр','Сеттинг','Герой','Стиль','Ветвления','Сцены','Ключ','Генерация'];
-const genState={step:0,answers:{genre:'',setting:'',hero:'',style:'',branches:'',sceneCount:6,apiKey:''},generating:false};
-const GEN_OPTIONS={genre:['Фэнтези','Киберпанк','Детектив','Хоррор','Постапокалипсис','Романтика'],setting:['Древний замок','Неоновый мегаполис','Космическая станция','Заброшенный город','Лес духов'],hero:['Избранный воин','Хакер-одиночка','Детектив с прошлым','Странник без памяти','Юная волшебница'],style:['Мрачный реализм','Эпическое фэнтези','Нуар','Сюрреализм','Лёгкое приключение'],branches:['2-3 ветвления','4-5 ветвлений','Много ветвлений (6+)']};
-let lastGenSource='ai';
-function genOptionsHtml(options,current,key){return options.map((o,i)=>`<button class="gen-opt ${current===o?'selected':''}" data-val="${escapeAttr(o)}" style="animation-delay:${i*.04}s">${escapeHtml(o)}</button>`).join('')+`<button class="gen-opt gen-custom" data-custom-key="${key}">✎ Свой вариант</button>`;}
-function bindGenCustom(card){$$('.gen-custom',card).forEach(b=>b.onclick=()=>{const key=b.dataset.customKey;const val=prompt('Введите свой вариант:');if(val&&val.trim()){genState.answers[key]=val.trim();renderGen();}});}
-function renderGen(){const stepsEl=$('#genSteps');stepsEl.innerHTML=GEN_STEPS.map((n,i)=>`<div class="gen-step ${i<genState.step?'done':''} ${i===genState.step?'current':''}">${n}</div>`).join('');const card=$('#genCard');card.innerHTML='';if(!getCurrentUser()&&genTrialActive){const b=document.createElement('div');b.className='trial-banner';b.innerHTML='🎁 <b>Пробный режим</b> — единственная попытка генерации. <button class="btn small primary" id="genTrialAuthBtn">Зарегистрироваться</button>';card.appendChild(b);const btn=$('#genTrialAuthBtn',b);if(btn)btn.onclick=()=>goToAuth('Зарегистрируйтесь, чтобы генерировать без ограничений.','gen',null);}
-const step=genState.step;
-if(step===0){card.insertAdjacentHTML('beforeend',`<h2>1. Жанр</h2><p class="g-hint">Выберите жанр.</p><div class="gen-opts">${genOptionsHtml(GEN_OPTIONS.genre,genState.answers.genre,'genre')}</div><div class="gen-nav"><span></span><button class="btn primary" id="genNext" ${!genState.answers.genre?'disabled':''}>Далее →</button></div>`);$$('.gen-opt',card).forEach(b=>{if(b.dataset.val)b.onclick=()=>{genState.answers.genre=b.dataset.val;renderGen();};});bindGenCustom(card);$('#genNext').onclick=()=>{genState.step++;renderGen();};}
-else if(step===1){card.insertAdjacentHTML('beforeend',`<h2>2. Сеттинг</h2><p class="g-hint">Где действие?</p><div class="gen-opts">${genOptionsHtml(GEN_OPTIONS.setting,genState.answers.setting,'setting')}</div><div class="gen-nav"><button class="btn" id="genBack">← Назад</button><button class="btn primary" id="genNext" ${!genState.answers.setting?'disabled':''}>Далее →</button></div>`);$$('.gen-opt',card).forEach(b=>{if(b.dataset.val)b.onclick=()=>{genState.answers.setting=b.dataset.val;renderGen();};});bindGenCustom(card);$('#genBack').onclick=()=>{genState.step--;renderGen();};$('#genNext').onclick=()=>{genState.step++;renderGen();};}
-else if(step===2){card.insertAdjacentHTML('beforeend',`<h2>3. Герой</h2><p class="g-hint">Кто герой?</p><div class="gen-opts">${genOptionsHtml(GEN_OPTIONS.hero,genState.answers.hero,'hero')}</div><div class="gen-nav"><button class="btn" id="genBack">← Назад</button><button class="btn primary" id="genNext" ${!genState.answers.hero?'disabled':''}>Далее →</button></div>`);$$('.gen-opt',card).forEach(b=>{if(b.dataset.val)b.onclick=()=>{genState.answers.hero=b.dataset.val;renderGen();};});bindGenCustom(card);$('#genBack').onclick=()=>{genState.step--;renderGen();};$('#genNext').onclick=()=>{genState.step++;renderGen();};}
-else if(step===3){card.insertAdjacentHTML('beforeend',`<h2>4. Стиль</h2><p class="g-hint">Настроение?</p><div class="gen-opts">${genOptionsHtml(GEN_OPTIONS.style,genState.answers.style,'style')}</div><div class="gen-nav"><button class="btn" id="genBack">← Назад</button><button class="btn primary" id="genNext" ${!genState.answers.style?'disabled':''}>Далее →</button></div>`);$$('.gen-opt',card).forEach(b=>{if(b.dataset.val)b.onclick=()=>{genState.answers.style=b.dataset.val;renderGen();};});bindGenCustom(card);$('#genBack').onclick=()=>{genState.step--;renderGen();};$('#genNext').onclick=()=>{genState.step++;renderGen();};}
-else if(step===4){card.insertAdjacentHTML('beforeend',`<h2>5. Ветвления</h2><p class="g-hint">Насколько разветвлённый?</p><div class="gen-opts">${genOptionsHtml(GEN_OPTIONS.branches,genState.answers.branches,'branches')}</div><div class="gen-nav"><button class="btn" id="genBack">← Назад</button><button class="btn primary" id="genNext" ${!genState.answers.branches?'disabled':''}>Далее →</button></div>`);$$('.gen-opt',card).forEach(b=>{if(b.dataset.val)b.onclick=()=>{genState.answers.branches=b.dataset.val;renderGen();};});bindGenCustom(card);$('#genBack').onclick=()=>{genState.step--;renderGen();};$('#genNext').onclick=()=>{genState.step++;renderGen();};}
-else if(step===5){card.insertAdjacentHTML('beforeend',`<h2>6. Число сцен</h2><p class="g-hint">4–12</p><div class="field"><label>Число сцен: <span id="scCountVal">${genState.answers.sceneCount}</span></label><input type="range" id="scCount" min="4" max="12" value="${genState.answers.sceneCount}" style="width:100%"></div><div class="gen-nav"><button class="btn" id="genBack">← Назад</button><button class="btn primary" id="genNext">Далее →</button></div>`);const rng=$('#scCount');rng.oninput=()=>{genState.answers.sceneCount=+rng.value;$('#scCountVal').textContent=rng.value;};$('#genBack').onclick=()=>{genState.step--;renderGen();};$('#genNext').onclick=()=>{genState.step++;renderGen();};}
-else if(step===6){card.insertAdjacentHTML('beforeend',`<h2>7. Ключ API (необязательно)</h2><p class="g-hint">Если есть ключ — вставьте. Без ключа тоже работает (локальный генератор при недоступности сети).</p><div class="field"><label>Ключ</label><input type="text" id="genKey" placeholder="sk-..." value="${escapeAttr(genState.answers.apiKey)}"></div><div class="gen-nav"><button class="btn" id="genBack">← Назад</button><button class="btn primary" id="genNext">Далее →</button></div>`);$('#genKey').oninput=e=>{genState.answers.apiKey=e.target.value.trim();};$('#genBack').onclick=()=>{genState.step--;renderGen();};$('#genNext').onclick=()=>{genState.step++;renderGen();};}
-else if(step===7){card.insertAdjacentHTML('beforeend',`<h2>8. Генерация</h2><p class="g-hint">Нажмите — ИИ создаст сюжет и подберёт картинки.</p><div class="gen-nav"><button class="btn" id="genBack">← Назад</button><button class="btn primary" id="genStart" ${genState.generating?'disabled':''}>✦ Сгенерировать</button></div><div id="genLog"></div>`);$('#genBack').onclick=()=>{genState.step--;renderGen();};$('#genStart').onclick=generateStory;}}
-function genLog(msg,cls=''){const log=$('#genLog');if(!log)return;const d=document.createElement('div');if(cls)d.className=cls;d.textContent=msg;log.appendChild(d);log.scrollTop=log.scrollHeight;}
-function parseStoryJson(content){if(!content)return null;content=content.replace(/```[\s\S]*?```/g,m=>{const inner=m.replace(/```json?/gi,'').replace(/```/g,'').trim();return inner.startsWith('{')?inner:m;}).replace(/```json?/gi,'').replace(/```/g,'').trim();const s=content.indexOf('{');const e=content.lastIndexOf('}');if(s===-1||e===-1||e<=s)return null;try{const p=JSON.parse(content.slice(s,e+1));if(p&&Array.isArray(p.scenes)&&p.scenes.length)return p;}catch(err){}return null;}
-function buildLocalStory(a){const genre=a.genre||'Фэнтези',setting=a.setting||'Древний замок',hero=a.hero||'Странник',style=a.style||'Эпическое фэнтези';const n=Math.max(4,+a.sceneCount||6);const stats=[{id:'hp',name:'Здоровье',value:60,max:100},{id:'wit',name:'Смекалка',value:10,max:50},{id:'trust',name:'Доверие',value:0,max:50}];const endings=[{id:'end_good',title:'Хорошая концовка',endingType:'good',text:`${hero} побеждает и приносит свет в ${setting}.`},{id:'end_bad',title:'Плохая концовка',endingType:'bad',text:`${hero} терпит поражение. ${setting} погружается во тьму.`},{id:'end_secret',title:'Секретная концовка',endingType:'secret',text:`${hero} раскрывает тайну ${setting} и меняет реальность.`},{id:'end_neutral',title:'Нейтральная концовка',endingType:'neutral',text:`${hero} уходит, оставив всё как есть.`}];const scenes=[];const regular=Math.max(1,n-4);for(let i=0;i<regular;i++){const id='s'+(i+1);const isLast=i===regular-1;const choices=[];if(!isLast){choices.push({text:'Идти дальше',requireStat:'',requireMin:0,effects:[{stat:'wit',delta:2}],next:'s'+(i+2)});choices.push({text:'Осмотреться (Смекалка 10)',requireStat:'wit',requireMin:10,effects:[{stat:'trust',delta:3}],next:'s'+(i+2)});choices.push({text:'Рискнуть',requireStat:'',requireMin:0,effects:[{stat:'hp',delta:-5}],next:'s'+(i+2)});}else{choices.push({text:'Хорошая концовка',requireStat:'',requireMin:0,effects:[],next:'end_good'});choices.push({text:'Плохая концовка',requireStat:'',requireMin:0,effects:[],next:'end_bad'});choices.push({text:'Секретная концовка (Доверие 15)',requireStat:'trust',requireMin:15,effects:[],next:'end_secret'});choices.push({text:'Нейтральная концовка',requireStat:'',requireMin:0,effects:[],next:'end_neutral'});}scenes.push({id,title:`${genre}: сцена ${i+1}`,speaker:'Рассказчик',text:`Вы в локации «${setting}». ${hero} продолжает путь. Стиль: ${style}. Что дальше?`,bgPrompt:`fantasy ${setting.toLowerCase()}, ${genre.toLowerCase()}, ${style.toLowerCase()}, cinematic`,charPrompt:`${hero.toLowerCase()}, character portrait, ${style.toLowerCase()}`,choices});}endings.forEach(e=>scenes.push({id:e.id,title:e.title,speaker:'Рассказчик',text:e.text,bgPrompt:`epic ${genre.toLowerCase()} ending, ${setting.toLowerCase()}`,charPrompt:'',isEnding:true,endingType:e.endingType,choices:[]}));return{title:`${genre}: ${setting}`,description:`${hero} в локации «${setting}». Жанр: ${genre}. Стиль: ${style}.`,stats,scenes};}
-async function requestStory(prompt,apiKey,answers){const attempts=[{url:'https://gen.pollinations.ai/v1/chat/completions',model:'openai'},{url:'https://text.pollinations.ai/openai',model:'openai'},{url:'https://text.pollinations.ai/openai',model:'openai-fast'}];for(const at of attempts){try{const body={model:at.model,messages:[{role:'system',content:'Ты возвращаешь ТОЛЬКО валидный JSON. Начни с { и закончи }.'},{role:'user',content:prompt}],temperature:0.7,max_tokens:4000};const headers={'Content-Type':'application/json'};if(apiKey)headers.Authorization='Bearer '+apiKey;const res=await fetchWithTimeout(at.url,{method:'POST',headers,body:JSON.stringify(body)},45000);if(!res.ok)continue;const data=await res.json();let content='';if(data.choices&&data.choices[0]&&data.choices[0].message)content=data.choices[0].message.content||'';else if(typeof data==='string')content=data;else if(data.content)content=data.content;const parsed=parseStoryJson(content);if(parsed){lastGenSource='ai';return parsed;}}catch(e){console.warn('AI attempt failed',e);}}lastGenSource='local';return buildLocalStory(answers);}
-async function generateStory(){if(genState.generating)return;genState.generating=true;const btn=$('#genStart');if(btn)btn.disabled=true;const a=genState.answers;const log=$('#genLog');if(log)log.innerHTML='';genLog('⏳ Запрос сюжета к ИИ...');const prompt=buildStoryPrompt(a);try{let story=null;for(let attempt=1;attempt<=2;attempt++){try{story=await requestStory(prompt,a.apiKey,a);genLog(lastGenSource==='local'?'⚠ ИИ недоступен — использован локальный генератор':'✓ Сюжет получен',lastGenSource==='local'?'warn':'ok');break;}catch(e){genLog(`⚠ Попытка ${attempt}: ${e.message}`,'warn');if(attempt===2)throw e;await sleep(1500);}}const project=buildProjectFromAI(story,a);genLog(`✓ Создано сцен: ${project.scenes.length}`,'ok');await processImageQueue(project,a.apiKey);const nid=uid('novel');saveProjectById(project,nid);LIBRARY.push(makeMeta(nid,project));saveLibraryMeta();PROJECT=project;CURRENT_ID=nid;try{localStorage.setItem(CURRENT_KEY,nid);}catch(e){}editingSceneId=PROJECT.scenes[0]?PROJECT.scenes[0].id:null;novelStarted=false;genLog('✓ Проект готов и сохранён в библиотеку','ok');toast('✦ Новелла сгенерирована');showScreen('title');}catch(err){genLog('✗ Ошибка: '+err.message,'err');toast('⚠ Ошибка генерации');}finally{genState.generating=false;if(btn)btn.disabled=false;}}
-function buildStoryPrompt(a){return `Ты — сценарист нелинейных визуальных новелл. Создай сюжет на русском.
+  p.scenes.forEach(sc => {
+    if (sc.title === undefined) sc.title = 'Сцена';
+    if (sc.speaker === undefined) sc.speaker = '';
+    if (sc.text === undefined) sc.text = '';
+    if (sc.isEnding === undefined) sc.isEnding = false;
+    if (sc.endingType === undefined) sc.endingType = 'none';
+    if (!Array.isArray(sc.choices)) sc.choices = [];
+    if (sc.nextScene === undefined) sc.nextScene = '';
+    if (sc.useNextButton === undefined) sc.useNextButton = sc.choices.length === 0 && !sc.isEnding;
+    ['bg', 'portrait'].forEach(f => {
+      sc[f] = sc[f] || {};
+      if (sc[f].mode === undefined) sc[f].mode = 'ai';
+      if (sc[f].prompt === undefined) sc[f].prompt = '';
+      if (sc[f].url === undefined) sc[f].url = '';
+      if (sc[f].dataUrl === undefined) sc[f].dataUrl = '';
+    });
+    sc.choices.forEach(ch => {
+      if (ch.id === undefined) ch.id = uid('c');
+      if (ch.text === undefined) ch.text = '';
+      ch.require = ch.require || { stat: '', min: 0 };
+      if (ch.require.stat === undefined) ch.require.stat = '';
+      if (ch.require.min === undefined) ch.require.min = 0;
+      if (!Array.isArray(ch.effects)) ch.effects = [];
+      if (ch.next === undefined) ch.next = '';
+    });
+  });
 
-Параметры:
-- Жанр: ${a.genre}
-- Сеттинг: ${a.setting}
-- Герой: ${a.hero}
-- Стиль: ${a.style}
-- Ветвления: ${a.branches}
-- Число сцен: ${a.sceneCount}
+  if (!p.scenes.length) p.scenes = demoProject().scenes;
+  if (!p.meta.startScene || !p.scenes.some(s => s.id === p.meta.startScene)) {
+    p.meta.startScene = p.scenes[0].id;
+  }
+  return p;
+}
 
-Верни СТРОГО JSON без markdown:
-{"title":"...","description":"...","stats":[{"id":"hp","name":"Здоровье","value":50,"max":100}],"scenes":[{"id":"s1","title":"...","speaker":"...","text":"...","bgPrompt":"...","charPrompt":"...","choices":[{"text":"...","requireStat":"","requireMin":0,"effects":[{"stat":"wit","delta":2}],"next":"s2"}]}]}
+/* ============================================================
+   ХРАНЕНИЕ ПРОЕКТА
+   ============================================================ */
+let saveTimer = null;
+function saveProject(immediate = false) {
+  if (saveTimer) clearTimeout(saveTimer);
+  const doSave = () => {
+    const ok = writeJson(PROJECT_KEY, PROJECT);
+    if (!ok) toast('⚠ Не удалось сохранить (переполнено хранилище)');
+    if (editingNovelId) syncNovelToLibrary();
+  };
+  if (immediate) doSave();
+  else saveTimer = setTimeout(doSave, 300);
+}
 
-Требования:
-1. Ровно ${a.sceneCount} сцен, первая — стартовая.
-2. Последние сцены — финальные (choices: []), endingType: good|bad|secret|neutral, isEnding: true.
-3. Нелинейные ветвления, варианты ведут к разным сценам.
-4. Некоторые варианты требуют навык (requireStat, requireMin).
-5. Промпты картинок на английском.
-6. Только JSON.`;}
-function buildProjectFromAI(story,a){const stats=(story.stats||[{id:'hp',name:'Здоровье',value:50,max:100},{id:'wit',name:'Смекалка',value:10,max:50},{id:'trust',name:'Доверие',value:0,max:50}]).map(s=>({id:s.id||uid('stat'),name:s.name||'Характеристика',value:clamp(+s.value||0,0,Math.max(1,+s.max||100)),max:Math.max(1,+s.max||100)}));const scenes=story.scenes.map((sc,idx)=>{const id=sc.id||('s'+(idx+1));const isEnding=!!sc.isEnding||(Array.isArray(sc.choices)&&sc.choices.length===0);const endingType=isEnding?(sc.endingType||'neutral'):'none';const choices=(sc.choices||[]).map(ch=>({id:uid('c'),text:ch.text||'...',require:{stat:ch.requireStat||'',min:+ch.requireMin||0},effects:(ch.effects||[]).map(ef=>({stat:ef.stat||(stats[0]?stats[0].id:''),delta:+ef.delta||0})),next:ch.next||''}));return{id,title:sc.title||('Сцена '+(idx+1)),speaker:sc.speaker||'',text:sc.text||'',bg:{prompt:sc.bgPrompt||'',url:'',idbKey:'',fileName:'',size:0},portrait:{prompt:sc.charPrompt||'',url:'',idbKey:'',fileName:'',size:0},isEnding,endingType,choices};});return{meta:{title:story.title||('Новелла: '+a.genre),author:'ИИ-генератор',description:story.description||'',rating:0,ratingCount:0,plays:0,startScene:scenes[0].id,isPublic:false,createdBy:getCurrentUser()?getCurrentUser().id:''},stats,scenes,images:{}};}
+function syncNovelToLibrary() {
+  if (!editingNovelId) return;
+  const idx = MY_NOVELS.findIndex(n => n.id === editingNovelId);
+  if (idx >= 0) {
+    const novel = MY_NOVELS[idx];
+    novel.title = PROJECT.meta.title || 'Без названия';
+    novel.author = PROJECT.meta.author || '';
+    novel.description = PROJECT.meta.description || '';
+    novel.tags = Array.isArray(PROJECT.meta.tags) ? PROJECT.meta.tags.slice() : [];
+    novel.scenesCount = PROJECT.scenes.length;
+    novel.updatedAt = Date.now();
+    novel.project = JSON.parse(JSON.stringify(PROJECT));
+    saveLibrary();
+  }
+}
 
-/* ---------- Картинки ---------- */
-const IMG_URL='https://image.pollinations.ai/prompt/',IMG_W=1024,IMG_H=768;
-function normalizePrompt(p){if(!p)return '';return String(p).replace(/\s+/g,' ').trim().slice(0,300);}
-async function fetchWithTimeout(url,opts={},timeoutMs=90000){const ctrl=new AbortController();const t=setTimeout(()=>ctrl.abort(),timeoutMs);try{return await fetch(url,Object.assign({},opts,{signal:ctrl.signal}));}finally{clearTimeout(t);}}
-async function processImageQueue(project,apiKey){const tasks=[],seen=new Set();project.scenes.forEach(sc=>{const bgp=normalizePrompt(sc.bg&&sc.bg.prompt);if(bgp){const k=imageKey('bg',bgp);if(!seen.has(k)){seen.add(k);tasks.push({key:k,kind:'bg',prompt:bgp,scene:sc,field:'bg'});}}const chp=normalizePrompt(sc.portrait&&sc.portrait.prompt);if(chp){const k=imageKey('char',chp);if(!seen.has(k)){seen.add(k);tasks.push({key:k,kind:'char',prompt:chp,scene:sc,field:'portrait'});}}});genLog(`🖼 Картинок: ${tasks.length}`,'warn');if(!tasks.length)return;const delay=apiKey?5000:46000;for(let i=0;i<tasks.length;i++){const t=tasks[i];genLog(`[${i+1}/${tasks.length}] ${t.kind}: ${t.prompt.slice(0,50)}...`);let ok=false;for(let a=1;a<=3&&!ok;a++){try{const du=await fetchImageAsDataUrl(t.prompt,apiKey,t.kind);project.images[t.key]=du;if(t.field==='bg')t.scene.bg.url=du;else t.scene.portrait.url=du;ok=true;genLog('  ✓ Готово','ok');}catch(err){genLog(`  ⚠ ${err.message}`,'warn');if(a<3)await sleep(2000*a);}}if(!ok)genLog('  ✗ Не удалось','err');if(i<tasks.length-1)await countdownPause(delay);}}
-function countdownPause(ms){return new Promise(res=>{let left=Math.ceil(ms/1000);const tick=()=>{genLog(`  ⏱ ${left} сек...`);if(left<=0){res();return;}left--;setTimeout(tick,1000);};tick();});}
-async function fetchImageAsDataUrl(prompt,apiKey,kind){const seed=Math.floor(Math.random()*1e6),w=kind==='bg'?IMG_W:512,h=kind==='bg'?IMG_H:768;const enc=encodeURIComponent(prompt);let url=`${IMG_URL}${enc}?width=${w}&height=${h}&seed=${seed}&nologo=true&model=flux`;if(apiKey)url+='&token='+encodeURIComponent(apiKey);const res=await fetchWithTimeout(url,{},90000);if(!res.ok)throw new Error('HTTP '+res.status);const ct=res.headers.get('content-type')||'';if(!ct.startsWith('image/'))throw new Error('Не изображение');const blob=await res.blob();if(blob.size<1000)throw new Error('Пустой ответ');return await compressBlobToDataUrl(blob,kind==='bg'?1024:512);}
-function compressBlobToDataUrl(blob,maxW){return new Promise((res,rej)=>{const img=new Image();const url=URL.createObjectURL(blob);img.onload=()=>{try{const sc=Math.min(1,maxW/img.width),w=Math.round(img.width*sc),h=Math.round(img.height*sc);const cv=document.createElement('canvas');cv.width=w;cv.height=h;const ctx=cv.getContext('2d');ctx.drawImage(img,0,0,w,h);const du=cv.toDataURL('image/jpeg',0.72);URL.revokeObjectURL(url);res(du);}catch(e){URL.revokeObjectURL(url);rej(e);}};img.onerror=()=>{URL.revokeObjectURL(url);rej(new Error('Ошибка декодирования'));};img.src=url;});}
+function loadProject() {
+  const saved = readJson(PROJECT_KEY, null);
+  if (saved && saved.meta && Array.isArray(saved.scenes)) {
+    normalizeProject(saved);
+    return saved;
+  }
+  const demo = normalizeProject(demoProject());
+  initPublicLibraryIfEmpty();
+  return demo;
+}
 
-/* ---------- Навигация ---------- */
-function showScreen(name){if(name==='player'){if(!novelStarted||player.finished){novelStarted=false;name='title';}}$$('.screen').forEach(s=>s.classList.remove('active'));const map={player:'#playerScreen',title:'#titleScreen',author:'#authorScreen',library:'#libraryScreen',gen:'#genScreen',auth:'#authScreen',profile:'#profileScreen'};const el=$(map[name]);if(el)el.classList.add('active');currentScreen=name;if(name==='player'){if(!player.currentSceneId)startPlayer();else renderScene(player.currentSceneId);}else if(name==='title')renderTitle();else if(name==='author'){if(!editingSceneId)editingSceneId=PROJECT.scenes[0]?PROJECT.scenes[0].id:null;renderAuthor();}else if(name==='library')renderLibrary();else if(name==='gen')renderGen();else if(name==='auth')renderAuth();else if(name==='profile')renderProfile();}
+function initPublicLibraryIfEmpty() {
+  const saved = readJson(LIBRARY_PUBLIC_KEY, null);
+  if (saved && Array.isArray(saved) && saved.length > 0) {
+    PUBLIC_NOVELS = saved;
+    return;
+  }
+  const demos = [demoProject(), demoProjectDetective(), demoProjectRomance()].map(p => {
+    const np = normalizeProject(p);
+    return {
+      id: uid('pub'),
+      title: np.meta.title,
+      author: np.meta.author,
+      description: np.meta.description,
+      tags: np.meta.tags.slice(),
+      scenesCount: np.scenes.length,
+      updatedAt: Date.now(),
+      plays: Math.floor(Math.random() * 200) + 20,
+      project: np
+    };
+  });
+  PUBLIC_NOVELS = demos;
+  writeJson(LIBRARY_PUBLIC_KEY, PUBLIC_NOVELS);
+}
 
-/* ---------- Init ---------- */
-async function init(){await initIDB();loadTrials();loadAuthData();initLibrary();editingSceneId=PROJECT.scenes[0]?PROJECT.scenes[0].id:null;await preloadProjectImages(PROJECT);
-$('#navPlayer').onclick=()=>showScreen('player');
-$('#navAuthor').onclick=()=>{if(currentScreen==='author')return;guardEditAction(()=>showScreen('author'));};
-$('#navLibrary').onclick=()=>showScreen('library');
-$('#navGen').onclick=()=>{if(currentScreen==='gen')return;guardGenAction(()=>showScreen('gen'));};
-$('#titleStart').onclick=()=>{novelStarted=true;const u=getCurrentUser();if(u){markRead(CURRENT_ID,u.id);}player.currentSceneId=null;player.finished=false;showScreen('player');};
-$('#titleBack').onclick=()=>showScreen('library');
-$('#btnAddScene').onclick=()=>{const id=uid('s');PROJECT.scenes.push({id,title:'Новая сцена',speaker:'Рассказчик',text:'Текст новой сцены...',bg:{prompt:'',url:'',idbKey:'',fileName:'',size:0},portrait:{prompt:'',url:'',idbKey:'',fileName:'',size:0},isEnding:false,endingType:'none',choices:[]});editingSceneId=id;saveProject(true);renderAuthor();};
-$('#btnExport').onclick=exportProject;
-$('#btnImport').onclick=()=>guardEditAction(()=>{const f=$('#fileImport');if(f)f.click();});
-$('#fileImport').onchange=e=>{const f=e.target.files[0];if(f)importProjectFile(f);e.target.value='';};
-$('#libNew').onclick=()=>guardEditAction(()=>libCreateAndOpen('author'));
-$('#libImport').onclick=()=>guardEditAction(()=>{const f=$('#libImportFile');if(f)f.click();});
-$('#libImportFile').onchange=e=>{const f=e.target.files[0];if(f)importProjectFile(f);e.target.value='';};
-$$('.lib-tab').forEach(t=>t.onclick=()=>{libTab=t.dataset.libTab;renderLibrary();});
-$('#authForm').onsubmit=handleAuthSubmit;
-$$('.auth-tab').forEach(t=>t.onclick=()=>{authMode=t.dataset.authTab;renderAuth();});
-$('#authClose').onclick=()=>{pendingAuthAction=null;pendingAuthReason='';showScreen(authBackScreen||'title');};
-$('#profileClose').onclick=()=>showScreen('title');
-$('#profileSave').onclick=saveProfile;
-$('#profileAvatarBtn').onclick=()=>$('#profileAvatarFile').click();
-$('#profileAvatarFile').onchange=e=>{const f=e.target.files[0];if(f)handleAvatarUpload(f);e.target.value='';};
-$('#btnRestart').onclick=()=>{const eb=$('#endBanner');if(eb)eb.classList.remove('show');novelStarted=false;player.finished=false;showScreen('title');};
-document.addEventListener('click',e=>{const eye=e.target.closest('.eye-btn');if(eye){const inp=document.getElementById(eye.dataset.eye);if(inp){inp.type=inp.type==='password'?'text':'password';eye.textContent=inp.type==='password'?'👁':'🙈';}}});
-document.addEventListener('keydown',e=>{if(e.key==='Escape'&&currentScreen==='auth'){pendingAuthAction=null;pendingAuthReason='';showScreen(authBackScreen||'title');}});
-refreshUserUI();startPlayer();showScreen('player');}
-document.addEventListener('DOMContentLoaded',init);
+function loadLibrary() {
+  MY_NOVELS = readJson(LIBRARY_MY_KEY, []);
+  if (!Array.isArray(MY_NOVELS)) MY_NOVELS = [];
+  initPublicLibraryIfEmpty();
+}
+
+function saveLibrary() {
+  writeJson(LIBRARY_MY_KEY, MY_NOVELS);
+  writeJson(LIBRARY_PUBLIC_KEY, PUBLIC_NOVELS);
+}
+
+/* ============================================================
+   ПРОФИЛЬ И ЛОГ ДЕЙСТВИЙ
+   ============================================================ */
+function loadProfile() {
+  const saved = readJson(PROFILE_KEY, null);
+  if (saved && saved.loggedIn) PROFILE = saved;
+  else PROFILE = { loggedIn: false, name: '' };
+  const log = readJson(ACTION_LOG_KEY, []);
+  ACTION_LOG = Array.isArray(log) ? log : [];
+}
+function saveProfile() { writeJson(PROFILE_KEY, PROFILE); }
+function saveActionLog() {
+  if (ACTION_LOG.length > 200) ACTION_LOG = ACTION_LOG.slice(-200);
+  writeJson(ACTION_LOG_KEY, ACTION_LOG);
+}
+function logAction(text) {
+  ACTION_LOG.push({ ts: Date.now(), text: text });
+  saveActionLog();
+}
+
+/* ============================================================
+   СОСТОЯНИЕ ПЛЕЕРА
+   ============================================================ */
+const player = {
+  currentSceneId: null,
+  stats: {},
+  finished: false,
+  playingNovelId: null
+};
+
+function resetPlayerState() {
+  player.stats = {};
+  PROJECT.stats.forEach(s => { player.stats[s.id] = s.value; });
+  player.currentSceneId = PROJECT.meta.startScene || PROJECT.scenes[0].id;
+  player.finished = false;
+  const eb = $('#endBanner');
+  if (eb) eb.classList.remove('show');
+}
+function getScene(id) {
+  return PROJECT.scenes.find(s => s.id === id) || null;
+}
+
+/* ============================================================
+   РЕНДЕР RPG-ПАНЕЛИ
+   ============================================================ */
+let flashedDir = 1;
+function renderRPG(flashed = null) {
+  const bar = $('#rpgBar');
+  if (!bar) return;
+  bar.innerHTML = '';
+  if (!PROJECT.meta.rpgEnabled) { bar.classList.add('hidden'); return; }
+  bar.classList.remove('hidden');
+  PROJECT.stats.forEach(st => {
+    const val = player.stats[st.id] ?? st.value;
+    const max = Math.max(1, st.max || 100);
+    const pct = clamp((val / max) * 100, 0, 100);
+    const el = document.createElement('div');
+    el.className = 'stat' + (flashed === st.id ? ' flash-' + (flashedDir > 0 ? 'up' : 'down') : '');
+    el.innerHTML = `
+      <div class="stat-bar"><i style="width:${pct}%"></i></div>
+      <div>
+        <div class="stat-name">${escapeHtml(st.name)}</div>
+        <div class="stat-val${flashed === st.id ? ' pulse' : ''}">${val}</div>
+      </div>`;
+    bar.appendChild(el);
+  });
+}
+
+/* ============================================================
+   РАЗРЕШЕНИЕ КАРТИНКИ СЦЕНЫ
+   ============================================================ */
+function sceneImageSource(scene, field) {
+  const obj = scene[field];
+  if (!obj) return '';
+  if (obj.mode === 'url' && obj.url) return obj.url;
+  if (obj.mode === 'file' && obj.dataUrl) return obj.dataUrl;
+  if (obj.mode === 'ai' && obj.prompt) {
+    return `https://image.pollinations.ai/prompt/${encodeURIComponent(obj.prompt)}?width=${field === 'bg' ? 1280 : 512}&height=${field === 'bg' ? 720 : 768}&nologo=true&model=flux`;
+  }
+  if (obj.dataUrl) return obj.dataUrl;
+  if (obj.url) return obj.url;
+  if (obj.prompt) {
+    return `https://image.pollinations.ai/prompt/${encodeURIComponent(obj.prompt)}?width=${field === 'bg' ? 1280 : 512}&height=${field === 'bg' ? 720 : 768}&nologo=true&model=flux`;
+  }
+  return '';
+}
+
+let activeBg = 'A';
+function setBackground(scene) {
+  const nextId = activeBg === 'A' ? 'B' : 'A';
+  const nextEl = $('#bgLayer' + nextId);
+  const curEl = $('#bgLayer' + activeBg);
+  if (!nextEl || !curEl) return;
+  const src = sceneImageSource(scene, 'bg');
+  if (src) nextEl.style.backgroundImage = `url("${src}")`;
+  else nextEl.style.backgroundImage = 'linear-gradient(160deg,#141a26,#0a0d13)';
+  void nextEl.offsetWidth;
+  nextEl.classList.add('active');
+  curEl.classList.remove('active');
+  activeBg = nextId;
+}
+
+let portraitToken = 0;
+function setPortrait(scene) {
+  const img = $('#portrait');
+  if (!img) return;
+  const token = ++portraitToken;
+  const src = sceneImageSource(scene, 'portrait');
+  if (!src) { img.classList.remove('visible'); img.style.display = 'none'; return; }
+  if (img.getAttribute('src') === src && img.classList.contains('visible')) return;
+  img.classList.remove('visible');
+  const pre = new Image();
+  pre.onload = () => {
+    if (token !== portraitToken) return;
+    img.src = src;
+    img.style.display = 'block';
+    requestAnimationFrame(() => img.classList.add('visible'));
+  };
+  pre.onerror = () => {
+    if (token === portraitToken) { img.classList.remove('visible'); img.style.display = 'none'; }
+  };
+  pre.src = src;
+}
+
+/* ============================================================
+   РЕНДЕР СЦЕНЫ
+   ============================================================ */
+function renderScene(sceneId) {
+  const scene = getScene(sceneId);
+  if (!scene) { toast('Сцена не найдена: ' + sceneId); return; }
+  player.currentSceneId = sceneId;
+
+  $('#sceneTitle').textContent = scene.title || 'Сцена';
+  $('#speaker').textContent = scene.speaker || '';
+  $('#dialogText').textContent = scene.text || '';
+
+  setBackground(scene);
+  setPortrait(scene);
+  renderRPG();
+
+  const dialogBox = $('#dialogBox');
+  if (dialogBox) {
+    dialogBox.style.animation = 'none';
+    void dialogBox.offsetWidth;
+    dialogBox.style.animation = '';
+  }
+
+  if (scene.isEnding) {
+    renderChoices(scene);
+    showEnding(scene);
+    return;
+  }
+  const eb = $('#endBanner');
+  if (eb) eb.classList.remove('show');
+  renderChoices(scene);
+}
+
+/* ---------- Варианты ответа / кнопка "Далее" ---------- */
+function renderChoices(scene) {
+  const box = $('#choices');
+  box.innerHTML = '';
+
+  if (scene.isEnding) return;
+
+  const choices = scene.choices || [];
+
+  if (choices.length > 0) {
+    choices.forEach((ch, i) => {
+      const req = ch.require || { stat: '', min: 0 };
+      const rpg = !!PROJECT.meta.rpgEnabled;
+      const locked = rpg && req.stat && req.min > 0 && (player.stats[req.stat] ?? 0) < req.min;
+
+      const btn = document.createElement('button');
+      btn.className = 'choice' + (locked ? ' locked' : '');
+      btn.style.animationDelay = (i * 0.06) + 's';
+
+      const textDiv = document.createElement('div');
+      textDiv.textContent = ch.text || '(без текста)';
+      btn.appendChild(textDiv);
+
+      if (rpg) {
+        const meta = document.createElement('div');
+        meta.className = 'choice-meta';
+
+        if (locked) {
+          const statName = (PROJECT.stats.find(s => s.id === req.stat) || {}).name || req.stat;
+          const r = document.createElement('span');
+          r.className = 'req';
+          r.textContent = `🔒 Требуется ${statName} ≥ ${req.min}`;
+          meta.appendChild(r);
+        }
+
+        (ch.effects || []).forEach(ef => {
+          if (!ef.stat || !ef.delta) return;
+          const statName = (PROJECT.stats.find(s => s.id === ef.stat) || {}).name || ef.stat;
+          const sp = document.createElement('span');
+          sp.className = ef.delta > 0 ? 'delta-up' : 'delta-down';
+          sp.textContent = `${statName} ${ef.delta > 0 ? '+' : ''}${ef.delta}`;
+          meta.appendChild(sp);
+        });
+
+        if (meta.childNodes.length) btn.appendChild(meta);
+      }
+
+      if (locked) btn.disabled = true;
+      else btn.addEventListener('click', () => chooseOption(ch));
+      box.appendChild(btn);
+    });
+    return;
+  }
+
+  const nextId = scene.nextScene || '';
+  if (!nextId) return;
+
+  const wrap = document.createElement('div');
+  wrap.className = 'next-btn-wrap';
+  const btn = document.createElement('button');
+  btn.className = 'next-btn';
+  btn.textContent = 'Далее →';
+  btn.onclick = () => {
+    if (nextId) renderScene(nextId);
+    else toast('Следующая сцена не указана');
+  };
+  wrap.appendChild(btn);
+  box.appendChild(wrap);
+}
+
+function chooseOption(choice) {
+  if (player.finished) return;
+
+  if (PROJECT.meta.rpgEnabled) {
+    let flashedStat = null, dir = 1;
+    (choice.effects || []).forEach(ef => {
+      if (!ef.stat || !ef.delta) return;
+      const st = PROJECT.stats.find(s => s.id === ef.stat);
+      const max = st ? Math.max(1, st.max || 100) : 100;
+      const cur = player.stats[ef.stat] ?? 0;
+      player.stats[ef.stat] = clamp(cur + ef.delta, 0, max);
+      flashedStat = ef.stat;
+      dir = ef.delta > 0 ? 1 : -1;
+    });
+    if (flashedStat) {
+      flashedDir = dir;
+      renderRPG(flashedStat);
+      setTimeout(() => renderRPG(), 750);
+    }
+  }
+
+  if (choice.next) renderScene(choice.next);
+  else toast('У варианта нет перехода');
+}
+
+function showEnding(scene) {
+  player.finished = true;
+  const eb = $('#endBanner');
+  const card = $('#endCard');
+  const type = scene.endingType || 'neutral';
+  card.className = 'end-card ' + type;
+
+  const titles = {
+    good: '✨ Хорошая концовка',
+    bad: '💀 Плохая концовка',
+    secret: '🔮 Секретная концовка',
+    neutral: '⚖ Нейтральная концовка'
+  };
+  $('#endTitle').textContent = titles[type] || 'Концовка';
+  $('#endDesc').textContent = scene.text || '';
+  eb.classList.add('show');
+
+  if (PROFILE.loggedIn && PROJECT.meta.title) {
+    logAction(`Прошёл(ла) новеллу «${PROJECT.meta.title}» (концовка: ${titles[type] || type})`);
+  }
+}
+
+function startPlayer() {
+  resetPlayerState();
+  const start = PROJECT.meta.startScene || (PROJECT.scenes[0] && PROJECT.scenes[0].id);
+  if (!start) { toast('Нет сцен'); return; }
+  renderScene(start);
+}
+
+/* ============================================================
+   ТИТУЛЬНЫЙ ЭКРАН
+   ============================================================ */
+function renderTitle() {
+  if (!PROJECT) return;
+  const meta = PROJECT.meta || {};
+  $('#titleName').textContent = meta.title || 'Без названия';
+  $('#titleAuthor').textContent = meta.author ? 'Автор: ' + meta.author : '';
+
+  const descEl = $('#titleDesc');
+  if (meta.description) { descEl.textContent = meta.description; descEl.classList.remove('hidden'); }
+  else { descEl.classList.add('hidden'); descEl.textContent = ''; }
+
+  const tagsEl = $('#titleTags');
+  if (tagsEl) {
+    if (Array.isArray(meta.tags) && meta.tags.length) {
+      tagsEl.innerHTML = meta.tags.map(t =>
+        `<span class="tag" style="color:var(--accent-2);border-color:var(--accent-2)">${escapeHtml(t)}</span>`
+      ).join('');
+    } else tagsEl.innerHTML = '';
+  }
+
+  const firstScene = getScene(meta.startScene) || PROJECT.scenes[0];
+  const bgSrc = firstScene ? sceneImageSource(firstScene, 'bg') : '';
+  const bgEl = $('#titleBg');
+  if (bgSrc) bgEl.style.backgroundImage = `url("${bgSrc}")`;
+  else bgEl.style.backgroundImage = 'linear-gradient(160deg,#1a2030,#0a0d13)';
+
+  const hintEl = $('#titleHint');
+  if (hintEl) {
+    const sc = PROJECT.scenes.length;
+    hintEl.textContent = `${sc} ${plural(sc, ['сцена', 'сцены', 'сцен'])} · RPG-система ${meta.rpgEnabled ? 'включена' : 'выключена'}`;
+  }
+}
+
+/* ============================================================
+   РЕЖИМ АВТОРА
+   ============================================================ */
+let editingSceneId = null;
+let imageTabState = { bg: 'ai', portrait: 'ai' };
+
+function renderAuthor() {
+  if (!CURRENT_SCENE_ID) CURRENT_SCENE_ID = PROJECT.scenes[0] ? PROJECT.scenes[0].id : null;
+  editingSceneId = CURRENT_SCENE_ID;
+  renderSceneList();
+  renderAuthorEditor();
+}
+
+/* ---------- Список сцен с Drag & Drop ---------- */
+function renderSceneList() {
+  const list = $('#sceneList');
+  list.innerHTML = '';
+
+  PROJECT.scenes.forEach((sc, idx) => {
+    const el = document.createElement('div');
+    el.className = 'scene-item' + (sc.id === editingSceneId ? ' active' : '');
+    el.draggable = true;
+    el.dataset.sceneId = sc.id;
+    el.dataset.sceneIndex = idx;
+
+    let tags = '';
+    if (sc.isEnding) {
+      const map = { good: 'end-good', bad: 'end-bad', secret: 'end-secret', neutral: 'end-neutral' };
+      const label = { good: 'Хорошая', bad: 'Плохая', secret: 'Секретная', neutral: 'Нейтральная' };
+      tags += `<span class="tag ${map[sc.endingType] || ''}">${label[sc.endingType] || 'Концовка'}</span>`;
+    }
+    if (sc.id === PROJECT.meta.startScene) tags += `<span class="tag start">Старт</span>`;
+    if (!sc.isEnding && (!sc.choices || sc.choices.length === 0)) {
+      tags += `<span class="tag">Далее</span>`;
+    }
+
+    el.innerHTML = `
+      <div class="si-grip">⋮⋮</div>
+      <div class="si-title">${escapeHtml(sc.title || 'Без названия')}</div>
+      <div class="si-sub">${escapeHtml(sc.speaker || '')}</div>
+      <div class="si-tags">${tags}</div>`;
+
+    el.addEventListener('click', () => {
+      CURRENT_SCENE_ID = sc.id;
+      editingSceneId = sc.id;
+      renderAuthor();
+    });
+
+    attachSceneDragHandlers(el);
+    list.appendChild(el);
+  });
+}
+
+let dragState = { draggingId: null, dropTargetId: null, dropPosition: null };
+
+function attachSceneDragHandlers(el) {
+  const id = el.dataset.sceneId;
+
+  el.addEventListener('dragstart', e => {
+    dragState.draggingId = id;
+    e.dataTransfer.effectAllowed = 'move';
+    try { e.dataTransfer.setData('text/plain', id); } catch (err) {}
+    el.classList.add('dragging');
+  });
+
+  el.addEventListener('dragend', () => {
+    el.classList.remove('dragging');
+    $$('.scene-item').forEach(n => n.classList.remove('drag-over-top', 'drag-over-bottom'));
+    dragState.draggingId = null;
+    dragState.dropTargetId = null;
+    dragState.dropPosition = null;
+  });
+
+  el.addEventListener('dragover', e => {
+    if (!dragState.draggingId || dragState.draggingId === id) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+
+    const rect = el.getBoundingClientRect();
+    const midY = rect.top + rect.height / 2;
+    const pos = e.clientY < midY ? 'top' : 'bottom';
+
+    $$('.scene-item').forEach(n => n.classList.remove('drag-over-top', 'drag-over-bottom'));
+    el.classList.add(pos === 'top' ? 'drag-over-top' : 'drag-over-bottom');
+
+    dragState.dropTargetId = id;
+    dragState.dropPosition = pos;
+  });
+
+  el.addEventListener('dragleave', () => {
+    el.classList.remove('drag-over-top', 'drag-over-bottom');
+  });
+
+  el.addEventListener('drop', e => {
+    e.preventDefault();
+    el.classList.remove('drag-over-top', 'drag-over-bottom');
+    if (!dragState.draggingId || dragState.draggingId === id) return;
+    moveSceneTo(dragState.draggingId, id, dragState.dropPosition || 'bottom');
+  });
+}
+
+function moveSceneTo(draggingId, targetId, position) {
+  const fromIdx = PROJECT.scenes.findIndex(s => s.id === draggingId);
+  if (fromIdx === -1) return;
+
+  const [moved] = PROJECT.scenes.splice(fromIdx, 1);
+
+  // Заново ищем индекс target (после удаления dragged)
+  let toIdx = PROJECT.scenes.findIndex(s => s.id === targetId);
+  if (toIdx === -1) {
+    // Цель почему-то пропала — возвращаем как было
+    PROJECT.scenes.splice(fromIdx, 0, moved);
+    return;
+  }
+
+  if (position === 'bottom') toIdx++;
+
+  PROJECT.scenes.splice(toIdx, 0, moved);
+
+  saveProject(true);
+  renderSceneList();
+  // Если редактируемая сцена — перемещённая или рядом, просто перерисуем редактор
+  renderAuthorEditor();
+  toast('Порядок сцен обновлён');
+}
+
+/* ---------- Редактор картинки ---------- */
+function renderImageEditor(scene, field) {
+  const obj = scene[field] || {};
+  const tab = imageTabState[field] || obj.mode || 'ai';
+  const label = field === 'bg' ? 'Фон сцены' : 'Портрет персонажа';
+  const icon = field === 'bg' ? '🌄' : '🧑';
+  const src = sceneImageSource(scene, field);
+
+  const tabs = [
+    { id: 'ai', label: '✨ ИИ' },
+    { id: 'url', label: '🔗 URL' },
+    { id: 'file', label: '📁 Файл' }
+  ];
+
+  let html = `<div class="custom-image-block" data-field="${field}">`;
+  html += `<h4>${icon} ${label}</h4>`;
+
+  html += `<div class="custom-preview">`;
+  if (src) {
+    html += `<img src="${escapeAttr(src)}" alt="">`;
+  } else {
+    html += `<div style="width:120px;height:80px;border-radius:6px;border:1px dashed var(--border);display:flex;align-items:center;justify-content:center;font-size:11px;color:var(--muted)">нет картинки</div>`;
+  }
+  html += `<div class="custom-info">`;
+
+  html += `<div class="image-source-tabs">`;
+  tabs.forEach(t => {
+    html += `<button class="image-source-tab ${tab === t.id ? 'active' : ''}" data-img-tab="${t.id}" data-img-field="${field}">${t.label}</button>`;
+  });
+  html += `</div>`;
+
+  html += `<div class="image-source-body ${tab !== 'ai' ? 'hidden' : ''}" data-img-body="ai" data-img-field="${field}">`;
+  html += `<div class="field" style="margin-bottom:6px"><label>Описание на английском</label>
+    <input type="text" data-img-prompt="${field}" value="${escapeAttr(obj.prompt || '')}" placeholder="например: dark forest, fog, cinematic"></div>`;
+  html += `<button class="btn small primary" data-img-gen="${field}" ${genState.generating ? 'disabled' : ''}>Сгенерировать</button>`;
+  html += `<div class="gen-status" data-gen-status="${field}"></div>`;
+  html += `</div>`;
+
+  html += `<div class="image-source-body ${tab !== 'url' ? 'hidden' : ''}" data-img-body="url" data-img-field="${field}">`;
+  html += `<div class="field" style="margin-bottom:6px"><label>Ссылка на картинку</label>
+    <input type="text" data-img-url="${field}" value="${escapeAttr(obj.url || '')}" placeholder="https://..."></div>`;
+  html += `</div>`;
+
+  // Убрали дублирующую кнопку "Убрать" внутри файловой вкладки — осталась только общая снизу
+  html += `<div class="image-source-body ${tab !== 'file' ? 'hidden' : ''}" data-img-body="file" data-img-field="${field}">`;
+  html += `<button class="btn small primary" data-img-upload="${field}">Загрузить с компьютера</button>`;
+  html += `</div>`;
+
+  if (src) {
+    html += `<div class="custom-actions"><button class="btn small danger" data-img-clear-all="${field}">✕ Убрать картинку</button></div>`;
+  }
+
+  html += `</div></div></div>`;
+  return html;
+}
+
+/* ---------- Редактор проекта ---------- */
+function renderAuthorEditor() {
+  const box = $('#authorEditor');
+  box.innerHTML = '';
+
+  const rpg = !!PROJECT.meta.rpgEnabled;
+
+  box.insertAdjacentHTML('beforeend', `
+    <label class="rpg-toggle">
+      <input type="checkbox" id="rpgEnabled" ${rpg ? 'checked' : ''}>
+      <div>
+        <span>Включить RPG-систему</span>
+        <span class="rpg-toggle-hint">Характеристики, эффекты и условия у вариантов ответа</span>
+      </div>
+    </label>
+  `);
+
+  const metaCard = document.createElement('div');
+  metaCard.className = 'card';
+  metaCard.innerHTML = `
+    <h3>⚙ Настройки новеллы</h3>
+    <div class="row">
+      <div class="field"><label>Название</label>
+        <input type="text" id="metaTitle" value="${escapeAttr(PROJECT.meta.title || '')}"></div>
+      <div class="field"><label>Автор</label>
+        <input type="text" id="metaAuthor" value="${escapeAttr(PROJECT.meta.author || '')}"></div>
+    </div>
+    <div class="field"><label>Короткое описание</label>
+      <textarea id="metaDesc">${escapeHtml(PROJECT.meta.description || '')}</textarea></div>
+    <div class="field"><label>Теги (через запятую)</label>
+      <input type="text" id="metaTags" value="${escapeAttr((PROJECT.meta.tags || []).join(', '))}" placeholder="фэнтези, детектив, rpg, драма"></div>
+    <div class="field"><label>Стартовая сцена</label>
+      <select id="metaStart">${PROJECT.scenes.map(s =>
+        `<option value="${s.id}" ${s.id === PROJECT.meta.startScene ? 'selected' : ''}>${escapeHtml(s.title || s.id)}</option>`
+      ).join('')}</select></div>
+  `;
+  box.appendChild(metaCard);
+
+  if (rpg) {
+    const statsCard = document.createElement('div');
+    statsCard.className = 'card';
+    statsCard.innerHTML = `<h3>📊 Характеристики</h3><div id="statsList"></div>
+      <button class="btn small" id="btnAddStat">+ Характеристика</button>`;
+    box.appendChild(statsCard);
+  }
+
+  const scene = getScene(editingSceneId);
+  if (scene) {
+    const scCard = document.createElement('div');
+    scCard.className = 'card';
+    scCard.innerHTML = `
+      <h3>🎬 Сцена: ${escapeHtml(scene.title || 'Без названия')}</h3>
+      <div class="row">
+        <div class="field"><label>Название сцены (для автора)</label>
+          <input type="text" id="scTitle" value="${escapeAttr(scene.title || '')}"></div>
+        <div class="field"><label>Имя говорящего</label>
+          <input type="text" id="scSpeaker" value="${escapeAttr(scene.speaker || '')}"></div>
+      </div>
+      <div class="field"><label>Текст диалога</label>
+        <textarea id="scText">${escapeHtml(scene.text || '')}</textarea></div>
+      <div class="row">
+        <div class="field"><label>Тип сцены</label>
+          <select id="scEndingType">
+            <option value="none" ${!scene.isEnding ? 'selected' : ''}>Обычная</option>
+            <option value="good" ${scene.isEnding && scene.endingType === 'good' ? 'selected' : ''}>Концовка: Хорошая</option>
+            <option value="bad" ${scene.isEnding && scene.endingType === 'bad' ? 'selected' : ''}>Концовка: Плохая</option>
+            <option value="secret" ${scene.isEnding && scene.endingType === 'secret' ? 'selected' : ''}>Концовка: Секретная</option>
+            <option value="neutral" ${scene.isEnding && scene.endingType === 'neutral' ? 'selected' : ''}>Концовка: Нейтральная</option>
+          </select></div>
+      </div>
+
+      ${renderImageEditor(scene, 'bg')}
+      ${renderImageEditor(scene, 'portrait')}
+    `;
+    box.appendChild(scCard);
+
+    if (!scene.isEnding) {
+      const chCard = document.createElement('div');
+      chCard.className = 'card';
+
+      const hasChoices = (scene.choices || []).length > 0;
+      const useNext = !hasChoices;
+
+      let choicesHtml = `<h3>💬 Варианты ответа</h3>`;
+      choicesHtml += `<div class="chk" style="margin-bottom:12px">
+        <input type="checkbox" id="useNextButton" ${useNext ? 'checked' : ''}>
+        <label for="useNextButton">Сцена без выбора: кнопка «Далее →»</label>
+      </div>`;
+
+      choicesHtml += `<div id="choicesEdit" class="${useNext ? 'hidden' : ''}"></div>`;
+
+      choicesHtml += `<div id="nextSceneBlock" class="${useNext ? '' : 'hidden'}">
+        <div class="field"><label>Следующая сцена</label>
+          <select id="scNextScene">${['', ...PROJECT.scenes.filter(s => s.id !== scene.id).map(s => s.id)].map(id =>
+            `<option value="${id}" ${id === (scene.nextScene || '') ? 'selected' : ''}>${id ? escapeHtml((PROJECT.scenes.find(s => s.id === id) || {}).title || id) : '— Не выбрано —'}</option>`
+          ).join('')}</select></div>
+      </div>`;
+
+      choicesHtml += `<button class="btn small" id="btnAddChoice" style="margin-top:10px">+ Вариант ответа</button>`;
+
+      chCard.innerHTML = choicesHtml;
+      box.appendChild(chCard);
+      if (!useNext) renderChoicesEditor(scene, $('#choicesEdit', chCard));
+    }
+  } else {
+    const empty = document.createElement('div');
+    empty.className = 'card';
+    empty.innerHTML = `<p style="color:var(--muted)">Выберите сцену слева или создайте новую.</p>`;
+    box.appendChild(empty);
+  }
+
+  bindAuthorEvents();
+  if (rpg) renderStatsEditor($('#statsList'));
+}
+
+function renderStatsEditor(container) {
+  if (!container) return;
+  container.innerHTML = '';
+  PROJECT.stats.forEach((st, idx) => {
+    const row = document.createElement('div');
+    row.className = 'row';
+    row.style.marginBottom = '8px';
+    row.innerHTML = `
+      <div class="field" style="margin:0"><label>ID</label>
+        <input type="text" value="${escapeAttr(st.id)}" data-stat-id="${idx}" class="stat-id"></div>
+      <div class="field" style="margin:0"><label>Название</label>
+        <input type="text" value="${escapeAttr(st.name)}" data-stat-name="${idx}" class="stat-name-input"></div>
+      <div class="field" style="margin:0"><label>Старт</label>
+        <input type="number" min="0" value="${st.value}" data-stat-value="${idx}" class="stat-value"></div>
+      <div class="field" style="margin:0"><label>Макс (≥1)</label>
+        <input type="number" min="1" value="${st.max}" data-stat-max="${idx}" class="stat-max"></div>`;
+    container.appendChild(row);
+  });
+}
+
+function renderChoicesEditor(scene, container) {
+  if (!container) return;
+  container.innerHTML = '';
+  const rpg = !!PROJECT.meta.rpgEnabled;
+
+  (scene.choices || []).forEach((ch, ci) => {
+    const el = document.createElement('div');
+    el.className = 'choice-edit';
+    el.dataset.choiceIndex = ci;
+
+    let effectChips = '';
+    if (rpg) {
+      effectChips = (ch.effects || []).map((ef, ei) => `
+        <div class="delta-chip" data-effect-index="${ei}">
+          <select class="ef-stat">${PROJECT.stats.map(s =>
+            `<option value="${s.id}" ${s.id === ef.stat ? 'selected' : ''}>${escapeHtml(s.name)}</option>`
+          ).join('')}</select>
+          <input type="number" class="ef-delta" value="${ef.delta}" step="1">
+        </div>`).join('');
+    }
+
+    let reqBlock = '';
+    if (rpg) {
+      reqBlock = `
+        <div class="row">
+          <div class="field"><label>Требуемый навык</label>
+            <select class="ch-req-stat">${['', ...PROJECT.stats.map(s => s.id)].map(id =>
+              `<option value="${id}" ${id === (ch.require && ch.require.stat) ? 'selected' : ''}>${id ? escapeHtml((PROJECT.stats.find(s => s.id === id) || {}).name || id) : '— Нет —'}</option>`
+            ).join('')}</select></div>
+          <div class="field"><label>Мин. значение</label>
+            <input type="number" class="ch-req-min" value="${(ch.require && ch.require.min) || 0}"></div>
+        </div>`;
+    }
+
+    let effectsBlock = '';
+    if (rpg) {
+      effectsBlock = `
+        <div class="field"><label>Эффекты на характеристики</label>
+          <div class="delta-row">${effectChips || '<span style="color:var(--muted);font-size:12px">Нет эффектов</span>'}</div>
+          <button class="btn small" data-add-effect="${ci}" style="margin-top:6px">+ Эффект</button>
+        </div>`;
+    }
+
+    el.innerHTML = `
+      <div class="ce-head">
+        <span class="ce-title">Вариант ${ci + 1}</span>
+        <button class="btn small danger" data-remove-choice="${ci}">✕</button>
+      </div>
+      <div class="field"><label>Текст варианта</label>
+        <input type="text" class="ch-text" value="${escapeAttr(ch.text || '')}"></div>
+      <div class="field"><label>Переход к сцене</label>
+        <select class="ch-next">${PROJECT.scenes.map(s =>
+          `<option value="${s.id}" ${s.id === ch.next ? 'selected' : ''}>${escapeHtml(s.title || s.id)}</option>`
+        ).join('')}</select></div>
+      ${reqBlock}
+      ${effectsBlock}
+    `;
+    container.appendChild(el);
+  });
+}
+
+/* ---------- Привязка событий редактора ---------- */
+function bindAuthorEvents() {
+  const rpgChk = $('#rpgEnabled');
+  if (rpgChk) rpgChk.onchange = e => {
+    PROJECT.meta.rpgEnabled = e.target.checked;
+    saveProject(true);
+    renderAuthorEditor();
+    if (currentScreen === 'player') renderRPG();
+  };
+
+  const mt = $('#metaTitle');
+  if (mt) mt.oninput = e => { PROJECT.meta.title = e.target.value; saveProject(); };
+  const ma = $('#metaAuthor');
+  if (ma) ma.oninput = e => { PROJECT.meta.author = e.target.value; saveProject(); };
+  const md = $('#metaDesc');
+  if (md) md.oninput = e => { PROJECT.meta.description = e.target.value; saveProject(); };
+  const mtg = $('#metaTags');
+  if (mtg) mtg.oninput = e => {
+    PROJECT.meta.tags = e.target.value.split(',').map(t => t.trim()).filter(t => t.length > 0);
+    saveProject();
+  };
+  const ms = $('#metaStart');
+  if (ms) ms.onchange = e => { PROJECT.meta.startScene = e.target.value; saveProject(); renderSceneList(); };
+
+  const addStat = $('#btnAddStat');
+  if (addStat) addStat.onclick = () => {
+    const id = 'stat_' + uid();
+    PROJECT.stats.push({ id, name: 'Новая характеристика', value: 10, max: 50 });
+    saveProject(); renderAuthorEditor();
+  };
+  $$('.stat-id').forEach(inp => inp.oninput = e => {
+    const idx = +e.target.dataset.statId;
+    const oldId = PROJECT.stats[idx].id;
+    const newId = e.target.value.trim() || oldId;
+    PROJECT.stats[idx].id = newId;
+    PROJECT.scenes.forEach(sc => (sc.choices || []).forEach(ch => {
+      if (ch.require && ch.require.stat === oldId) ch.require.stat = newId;
+      (ch.effects || []).forEach(ef => { if (ef.stat === oldId) ef.stat = newId; });
+    }));
+    saveProject();
+  });
+  $$('.stat-name-input').forEach(inp => inp.oninput = e => {
+    const idx = +e.target.dataset.statName;
+    PROJECT.stats[idx].name = e.target.value;
+    saveProject();
+  });
+  $$('.stat-value').forEach(inp => inp.oninput = e => {
+    const idx = +e.target.dataset.statValue;
+    const max = Math.max(1, PROJECT.stats[idx].max || 100);
+    let v = +e.target.value || 0;
+    v = clamp(v, 0, max);
+    e.target.value = v;
+    PROJECT.stats[idx].value = v;
+    saveProject();
+  });
+  $$('.stat-max').forEach(inp => inp.oninput = e => {
+    const idx = +e.target.dataset.statMax;
+    let m = Math.floor(+e.target.value) || 1;
+    if (m < 1) m = 1;
+    e.target.value = m;
+    PROJECT.stats[idx].max = m;
+    if (PROJECT.stats[idx].value > m) PROJECT.stats[idx].value = m;
+    saveProject();
+  });
+
+  const scene = getScene(editingSceneId);
+  if (!scene) return;
+
+  const setField = (sel, fn) => {
+    const el = $(sel);
+    if (el) el.oninput = e => { fn(e.target.value); saveProject(); renderSceneList(); };
+  };
+  setField('#scTitle', v => scene.title = v);
+  setField('#scSpeaker', v => scene.speaker = v);
+  const scText = $('#scText');
+  if (scText) scText.oninput = e => { scene.text = e.target.value; saveProject(); };
+
+  const scEndingType = $('#scEndingType');
+  if (scEndingType) scEndingType.onchange = e => {
+    const v = e.target.value;
+    if (v === 'none') { scene.isEnding = false; scene.endingType = 'none'; }
+    else { scene.isEnding = true; scene.endingType = v; }
+    saveProject();
+    renderAuthorEditor();
+  };
+
+  const useNextChk = $('#useNextButton');
+  if (useNextChk) useNextChk.onchange = e => {
+    scene.useNextButton = e.target.checked;
+    if (e.target.checked && (scene.choices || []).length === 0) {
+      if (!scene.nextScene) {
+        const other = PROJECT.scenes.find(s => s.id !== scene.id);
+        scene.nextScene = other ? other.id : '';
+      }
+    } else if (!e.target.checked) {
+      if (!(scene.choices || []).length) {
+        scene.choices = [{
+          id: uid('c'), text: 'Продолжить',
+          require: { stat: '', min: 0 }, effects: [],
+          next: scene.nextScene || ''
+        }];
+      }
+    }
+    saveProject();
+    renderAuthorEditor();
+  };
+
+  const scNextScene = $('#scNextScene');
+  if (scNextScene) scNextScene.onchange = e => {
+    scene.nextScene = e.target.value;
+    saveProject();
+  };
+
+  $$('.image-source-tab').forEach(btn => btn.onclick = () => {
+    const field = btn.dataset.imgField;
+    const tab = btn.dataset.imgTab;
+    imageTabState[field] = tab;
+    if (scene[field]) scene[field].mode = tab;
+    saveProject();
+    renderAuthorEditor();
+  });
+
+  $$('[data-img-prompt]').forEach(inp => inp.oninput = e => {
+    const field = inp.dataset.imgPrompt;
+    scene[field] = scene[field] || {};
+    scene[field].prompt = e.target.value;
+    saveProject();
+  });
+
+  $$('[data-img-url]').forEach(inp => inp.oninput = e => {
+    const field = inp.dataset.imgUrl;
+    scene[field] = scene[field] || {};
+    scene[field].url = e.target.value;
+    scene[field].mode = 'url';
+    saveProject();
+  });
+
+  $$('[data-img-gen]').forEach(btn => btn.onclick = () => {
+    const field = btn.dataset.imgGen;
+    generateImageForScene(scene, field);
+  });
+
+  $$('[data-img-upload]').forEach(btn => btn.onclick = () => {
+    const field = btn.dataset.imgUpload;
+    triggerFileUpload(scene, field);
+  });
+
+  // Единая кнопка "Убрать картинку" (файловая вкладка больше не имеет своей кнопки)
+  $$('[data-img-clear-all]').forEach(btn => btn.onclick = () => {
+    const field = btn.dataset.imgClearAll;
+    scene[field] = scene[field] || {};
+    scene[field].url = '';
+    scene[field].dataUrl = '';
+    scene[field].prompt = '';
+    scene[field].mode = imageTabState[field] || 'ai';
+    saveProject(true);
+    renderAuthorEditor();
+    toast('Картинка убрана');
+  });
+
+  const addChoice = $('#btnAddChoice');
+  if (addChoice) addChoice.onclick = () => {
+    scene.choices = scene.choices || [];
+    const other = PROJECT.scenes.find(s => s.id !== scene.id);
+    scene.choices.push({
+      id: uid('c'), text: 'Новый вариант',
+      require: { stat: '', min: 0 }, effects: [],
+      next: other ? other.id : scene.id
+    });
+    scene.useNextButton = false;
+    saveProject();
+    renderAuthorEditor();
+  };
+  $$('[data-remove-choice]').forEach(btn => btn.onclick = e => {
+    const ci = +e.target.dataset.removeChoice;
+    scene.choices.splice(ci, 1);
+    saveProject(); renderAuthorEditor();
+  });
+  $$('.ch-text').forEach(inp => inp.oninput = e => {
+    const ci = +inp.closest('.choice-edit').dataset.choiceIndex;
+    scene.choices[ci].text = e.target.value;
+    saveProject();
+  });
+  $$('.ch-next').forEach(sel => sel.onchange = e => {
+    const ci = +sel.closest('.choice-edit').dataset.choiceIndex;
+    scene.choices[ci].next = e.target.value;
+    saveProject();
+  });
+  $$('.ch-req-stat').forEach(sel => sel.onchange = e => {
+    const ci = +sel.closest('.choice-edit').dataset.choiceIndex;
+    scene.choices[ci].require = scene.choices[ci].require || {};
+    scene.choices[ci].require.stat = e.target.value;
+    saveProject();
+  });
+  $$('.ch-req-min').forEach(inp => inp.oninput = e => {
+    const ci = +inp.closest('.choice-edit').dataset.choiceIndex;
+    scene.choices[ci].require = scene.choices[ci].require || {};
+    scene.choices[ci].require.min = +e.target.value || 0;
+    saveProject();
+  });
+  $$('.ef-stat').forEach(sel => sel.onchange = e => {
+    const ci = +sel.closest('.choice-edit').dataset.choiceIndex;
+    const ei = +sel.closest('.delta-chip').dataset.effectIndex;
+    scene.choices[ci].effects[ei].stat = e.target.value;
+    saveProject();
+  });
+  $$('.ef-delta').forEach(inp => inp.oninput = e => {
+    const ci = +inp.closest('.choice-edit').dataset.choiceIndex;
+    const ei = +inp.closest('.delta-chip').dataset.effectIndex;
+    scene.choices[ci].effects[ei].delta = +e.target.value || 0;
+    saveProject();
+  });
+  $$('[data-add-effect]').forEach(btn => btn.onclick = e => {
+    const ci = +e.target.dataset.addEffect;
+    scene.choices[ci].effects = scene.choices[ci].effects || [];
+    scene.choices[ci].effects.push({ stat: PROJECT.stats[0] ? PROJECT.stats[0].id : '', delta: 0 });
+    saveProject(); renderAuthorEditor();
+  });
+}
+
+/* ============================================================
+   ГЕНЕРАЦИЯ КАРТИНОК ЧЕРЕЗ POLLINATIONS
+   ============================================================ */
+const IMG_BASE = 'https://image.pollinations.ai/prompt/';
+
+async function generateImageForScene(scene, field) {
+  if (genState.generating) { toast('Дождитесь окончания генерации'); return; }
+  const obj = scene[field] || {};
+  const prompt = (obj.prompt || '').trim();
+  const statusEl = $(`[data-gen-status="${field}"]`);
+
+  if (!prompt) {
+    if (statusEl) { statusEl.className = 'gen-status err'; statusEl.textContent = 'Введите описание на английском'; }
+    toast('Введите описание картинки');
+    return;
+  }
+
+  genState.generating = true;
+  $$('[data-img-gen]').forEach(b => b.disabled = true);
+
+  if (statusEl) {
+    statusEl.className = 'gen-status loading';
+    statusEl.innerHTML = '<span class="spinner"></span>Генерация...';
+  }
+
+  const w = field === 'bg' ? 1280 : 512;
+  const h = field === 'bg' ? 720 : 768;
+  const seed = Math.floor(Math.random() * 1e6);
+  let url = `${IMG_BASE}${encodeURIComponent(prompt)}?width=${w}&height=${h}&seed=${seed}&nologo=true&model=flux`;
+  if (aiApiKey) url += `&token=${encodeURIComponent(aiApiKey)}`;
+
+  try {
+    const res = await fetchWithTimeout(url, {}, 90000);
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const ct = res.headers.get('content-type') || '';
+    if (!ct.startsWith('image/')) throw new Error('Ответ не изображение');
+    const blob = await res.blob();
+    if (blob.size < 1000) throw new Error('Пустой ответ');
+    const dataUrl = await compressBlobToDataUrl(blob, field === 'bg' ? 1280 : 640);
+
+    scene[field] = scene[field] || {};
+    scene[field].dataUrl = dataUrl;
+    scene[field].mode = 'file';
+    imageTabState[field] = 'file';
+    saveProject(true);
+    if (statusEl) { statusEl.className = 'gen-status ok'; statusEl.textContent = '✓ Готово'; }
+    toast('✓ Картинка сгенерирована');
+    renderAuthorEditor();
+  } catch (e) {
+    console.error('Gen error:', e);
+    if (statusEl) { statusEl.className = 'gen-status err'; statusEl.textContent = '✗ Ошибка: ' + e.message; }
+    toast('Ошибка генерации: ' + e.message);
+  } finally {
+    genState.generating = false;
+    $$('[data-img-gen]').forEach(b => b.disabled = false);
+  }
+}
+
+async function fetchWithTimeout(url, opts = {}, timeoutMs = 90000) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try { return await fetch(url, Object.assign({}, opts, { signal: ctrl.signal })); }
+  finally { clearTimeout(timer); }
+}
+
+function compressBlobToDataUrl(blob, maxW) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    const url = URL.createObjectURL(blob);
+    img.onload = () => {
+      try {
+        const scale = Math.min(1, maxW / img.width);
+        const w = Math.round(img.width * scale);
+        const h = Math.round(img.height * scale);
+        const cv = document.createElement('canvas');
+        cv.width = w; cv.height = h;
+        const ctx = cv.getContext('2d');
+        ctx.drawImage(img, 0, 0, w, h);
+        const dataUrl = cv.toDataURL('image/jpeg', 0.82);
+        URL.revokeObjectURL(url);
+        resolve(dataUrl);
+      } catch (e) { URL.revokeObjectURL(url); reject(e); }
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Ошибка декодирования')); };
+    img.src = url;
+  });
+}
+
+/* ============================================================
+   ЗАГРУЗКА ФАЙЛА
+   ============================================================ */
+function triggerFileUpload(scene, field) {
+  const inp = document.createElement('input');
+  inp.type = 'file';
+  inp.accept = 'image/png,image/jpeg,image/webp,image/gif';
+  inp.style.display = 'none';
+  inp.onchange = async e => {
+    const file = e.target.files && e.target.files[0];
+    if (file) await handleFileUpload(file, scene, field);
+    setTimeout(() => inp.remove(), 100);
+  };
+  document.body.appendChild(inp);
+  inp.click();
+}
+
+async function handleFileUpload(file, scene, field) {
+  if (!file.type.startsWith('image/')) { toast('Это не изображение'); return; }
+  if (file.size > 20 * 1024 * 1024) { toast('Файл слишком большой (макс. 20 МБ)'); return; }
+  try {
+    const blob = await compressImageFile(file, {
+      maxWidth: field === 'bg' ? 1280 : 640,
+      maxHeight: field === 'bg' ? 800 : 1000,
+      quality: 0.82,
+      format: 'image/webp'
+    });
+    const dataUrl = await blobToDataUrl(blob);
+    scene[field] = scene[field] || {};
+    scene[field].dataUrl = dataUrl;
+    scene[field].mode = 'file';
+    imageTabState[field] = 'file';
+    saveProject(true);
+    renderAuthorEditor();
+    toast('✓ Изображение загружено');
+  } catch (e) {
+    console.error(e);
+    toast('Ошибка загрузки: ' + e.message);
+  }
+}
+
+function compressImageFile(file, opts) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      try {
+        const { maxWidth = 1024, maxHeight = 1024, quality = 0.82, format = 'image/webp' } = opts || {};
+        if (img.width > 12000 || img.height > 12000) {
+          URL.revokeObjectURL(url);
+          reject(new Error('Слишком большое изображение (>12000px)'));
+          return;
+        }
+        const scale = Math.min(1, maxWidth / img.width, maxHeight / img.height);
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        const cv = document.createElement('canvas');
+        cv.width = w; cv.height = h;
+        const ctx = cv.getContext('2d');
+        ctx.drawImage(img, 0, 0, w, h);
+        URL.revokeObjectURL(url);
+        cv.toBlob(b => {
+          if (!b) { reject(new Error('Не удалось сжать изображение')); return; }
+          resolve(b);
+        }, format, quality);
+      } catch (e) { URL.revokeObjectURL(url); reject(e); }
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Не удалось прочитать файл')); };
+    img.src = url;
+  });
+}
+
+function blobToDataUrl(blob) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(r.result);
+    r.onerror = () => reject(new Error('Ошибка чтения'));
+    r.readAsDataURL(blob);
+  });
+}
+
+/* ============================================================
+   СОЗДАНИЕ / УДАЛЕНИЕ СЦЕН
+   ============================================================ */
+function addScene() {
+  const id = uid('s');
+  const newScene = {
+    id,
+    title: 'Новая сцена',
+    speaker: 'Рассказчик',
+    text: 'Текст сцены...',
+    bg: { mode: 'ai', prompt: '', url: '', dataUrl: '' },
+    portrait: { mode: 'ai', prompt: '', url: '', dataUrl: '' },
+    isEnding: false,
+    endingType: 'none',
+    choices: [],
+    nextScene: '',
+    useNextButton: false
+  };
+  PROJECT.scenes.push(newScene);
+  CURRENT_SCENE_ID = id;
+  editingSceneId = id;
+  saveProject(true);
+  renderAuthor();
+  toast('Сцена добавлена');
+}
+
+/* ============================================================
+   ЭКСПОРТ / ИМПОРТ / СБРОС
+   ============================================================ */
+function exportProject() {
+  const data = JSON.stringify(PROJECT, null, 2);
+  const blob = new Blob([data], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = (PROJECT.meta.title || 'novel').replace(/[^\w\u0400-\u04FF-]+/g, '_') + '.json';
+  a.click();
+  URL.revokeObjectURL(url);
+  toast('⭳ Новелла скачана');
+}
+
+function importProjectFile(file) {
+  const reader = new FileReader();
+  reader.onload = e => {
+    try {
+      const p = JSON.parse(e.target.result);
+      if (!p.meta || !Array.isArray(p.scenes)) throw new Error('Неверный формат файла');
+      normalizeProject(p);
+      PROJECT = p;
+      saveProject(true);
+      CURRENT_SCENE_ID = PROJECT.scenes[0] ? PROJECT.scenes[0].id : null;
+      editingSceneId = CURRENT_SCENE_ID;
+      editingNovelId = null;
+      renderAuthor();
+      renderTitle();
+      toast('⭱ Новелла загружена');
+    } catch (err) {
+      toast('⚠ Ошибка импорта: ' + err.message);
+    }
+  };
+  reader.readAsText(file);
+}
+
+function resetToDemo() {
+  if (!confirm('Сбросить текущую новеллу к демо? Все изменения будут потеряны.')) return;
+  PROJECT = normalizeProject(demoProject());
+  saveProject(true);
+  CURRENT_SCENE_ID = PROJECT.scenes[0].id;
+  editingSceneId = CURRENT_SCENE_ID;
+  editingNovelId = null;
+  renderAuthor();
+  renderTitle();
+  toast('↺ Загружена демо-новелла');
+}
+
+/* ============================================================
+   СОХРАНЕНИЕ В БИБЛИОТЕКУ
+   ============================================================ */
+function saveToLibrary() {
+  if (!PROJECT) return;
+  const title = (PROJECT.meta.title || 'Без названия').trim();
+
+  // Ищем существующую мою новеллу
+  let novelId = editingNovelId;
+  let idx = novelId ? MY_NOVELS.findIndex(n => n.id === novelId) : -1;
+
+  if (idx === -1) {
+    // Если по id не нашли — попробуем по названию
+    idx = MY_NOVELS.findIndex(n => n.title === title);
+    if (idx >= 0) novelId = MY_NOVELS[idx].id;
+  }
+
+  if (!novelId) novelId = uid('novel');
+
+  const novel = {
+    id: novelId,
+    title: title,
+    author: PROJECT.meta.author || PROFILE.name || 'Аноним',
+    description: PROJECT.meta.description || '',
+    tags: Array.isArray(PROJECT.meta.tags) ? PROJECT.meta.tags.slice() : [],
+    scenesCount: PROJECT.scenes.length,
+    updatedAt: Date.now(),
+    project: JSON.parse(JSON.stringify(PROJECT))
+  };
+
+  if (idx >= 0) {
+    MY_NOVELS[idx] = novel;
+  } else {
+    MY_NOVELS.push(novel);
+  }
+  editingNovelId = novelId;
+  saveLibrary();
+
+  if (PROFILE.loggedIn) {
+    logAction(`Сохранил(а) новеллу «${title}» в библиотеку`);
+  }
+
+  // Переходим в Библиотеку → Мои новеллы
+  libraryTab = 'my';
+  showScreen('library');
+  toast('💾 Сохранено в Мои новеллы');
+}
+
+/* ============================================================
+   БИБЛИОТЕКА
+   ============================================================ */
+function renderLibrary() {
+  $$('.lib-tab').forEach(t => t.classList.toggle('active', t.dataset.libTab === libraryTab));
+
+  const searchInput = $('#libSearchInput');
+  if (searchInput && searchInput.value !== librarySearch) searchInput.value = librarySearch;
+
+  renderTagCloud();
+  renderTagFilter();
+  renderLibraryList();
+
+  // Если вкладка "Общая библиотека" и Supabase включён — обновим с сервера (если ещё не загружали)
+  if (libraryTab === 'public' && supabaseEnabled() && !PUBLIC_NOVELS._loadedFromSupabase) {
+    fetchPublicLibraryFromSupabase();
+  }
+}
+
+function collectAllTags() {
+  const source = libraryTab === 'public' ? PUBLIC_NOVELS : MY_NOVELS;
+  const set = new Set();
+  source.forEach(n => (n.tags || []).forEach(t => set.add(t.toLowerCase())));
+  return Array.from(set).sort();
+}
+
+function renderTagCloud() {
+  const cloud = $('#libTagCloud');
+  if (!cloud) return;
+  const tags = collectAllTags();
+  if (!tags.length) { cloud.innerHTML = ''; return; }
+  cloud.innerHTML = tags.map(t =>
+    `<span class="lib-tag-chip ${libraryTagFilter === t ? 'active' : ''}" data-tag="${escapeAttr(t)}">#${escapeHtml(t)}</span>`
+  ).join('');
+  $$('.lib-tag-chip', cloud).forEach(chip => chip.onclick = () => {
+    const t = chip.dataset.tag;
+    libraryTagFilter = (libraryTagFilter === t) ? '' : t;
+    renderLibrary();
+  });
+}
+
+function renderTagFilter() {
+  const el = $('#libTagFilter');
+  if (!el) return;
+  if (!libraryTagFilter) { el.innerHTML = ''; return; }
+  el.innerHTML = `<span>Фильтр: <b style="color:var(--accent-2)">#${escapeHtml(libraryTagFilter)}</b></span>
+    <button class="clear-filter" id="clearTagFilter">✕ сбросить</button>`;
+  const btn = $('#clearTagFilter');
+  if (btn) btn.onclick = () => { libraryTagFilter = ''; renderLibrary(); };
+}
+
+function renderLibraryList() {
+  const list = $('#libraryList');
+  if (!list) return;
+  const source = libraryTab === 'public' ? PUBLIC_NOVELS : MY_NOVELS;
+
+  const q = librarySearch.trim().toLowerCase();
+  const filtered = source.filter(novel => {
+    if (libraryTagFilter) {
+      const has = (novel.tags || []).some(t => t.toLowerCase() === libraryTagFilter);
+      if (!has) return false;
+    }
+    if (q) {
+      const inTitle = (novel.title || '').toLowerCase().includes(q);
+      const inTags = (novel.tags || []).some(t => t.toLowerCase().includes(q));
+      if (!inTitle && !inTags) return false;
+    }
+    return true;
+  }).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+
+  if (!filtered.length) {
+    list.innerHTML = `<p style="color:var(--muted);text-align:center;padding:20px">${libraryTab === 'public' ? 'Новелл не найдено' : 'У вас пока нет новелл. Создайте новую или сохраните из редактора.'}</p>`;
+    return;
+  }
+
+  list.innerHTML = '';
+  filtered.forEach((novel, i) => {
+    const card = document.createElement('div');
+    card.className = 'lib-card';
+    card.style.animationDelay = (i * 0.04) + 's';
+
+    const firstScene = novel.project && novel.project.scenes
+      ? (novel.project.scenes.find(s => s.id === novel.project.meta.startScene) || novel.project.scenes[0])
+      : null;
+    const thumb = firstScene ? sceneImageSource(firstScene, 'bg') : '';
+    const isMine = libraryTab === 'my';
+
+    let actions = '';
+    if (isMine) {
+      actions = `
+        <button class="btn small primary" data-lib-play="${novel.id}">▶ Играть</button>
+        <button class="btn small publish" data-lib-publish="${novel.id}">🌐 Опубликовать</button>
+        <button class="btn small" data-lib-edit="${novel.id}">✎ Редактировать</button>
+        <button class="btn small danger" data-lib-delete="${novel.id}">🗑 Удалить</button>`;
+    } else {
+      actions = `<button class="btn small primary" data-lib-play="${novel.id}">▶ Играть</button>`;
+    }
+
+    const tagsHtml = (novel.tags || []).length
+      ? `<div class="lib-tags">${novel.tags.map(t =>
+          `<span class="lib-tag" data-tag="${escapeAttr(t)}">#${escapeHtml(t)}</span>`
+        ).join('')}</div>`
+      : '';
+
+    const playsStr = libraryTab === 'public' && novel.plays
+      ? ` · 👁 ${novel.plays}`
+      : '';
+
+    card.innerHTML = `
+      <div class="lib-thumb">${thumb ? `<img src="${escapeAttr(thumb)}" alt="">` : '📖'}</div>
+      <div class="lib-info">
+        <div class="lib-title">${escapeHtml(novel.title || 'Без названия')}
+          ${libraryTab === 'public' ? '<span class="lib-pub-badge">🌐</span>' : ''}
+        </div>
+        <div class="lib-author">${novel.author ? 'Автор: ' + escapeHtml(novel.author) : 'Автор не указан'}</div>
+        <div class="lib-sub">${novel.scenesCount || 0} ${plural(novel.scenesCount || 0, ['сцена', 'сцены', 'сцен'])} · ${formatShortDate(novel.updatedAt)}${playsStr}</div>
+        ${novel.description ? `<div class="lib-desc">${escapeHtml(novel.description)}</div>` : ''}
+        ${tagsHtml}
+      </div>
+      <div class="lib-actions">${actions}</div>`;
+
+    list.appendChild(card);
+  });
+
+  $$('[data-lib-play]', list).forEach(btn => btn.onclick = () => playNovelFromLibrary(btn.dataset.libPlay));
+  $$('[data-lib-edit]', list).forEach(btn => btn.onclick = () => editNovelFromLibrary(btn.dataset.libEdit));
+  $$('[data-lib-delete]', list).forEach(btn => btn.onclick = () => deleteNovelFromLibrary(btn.dataset.libDelete));
+  $$('[data-lib-publish]', list).forEach(btn => btn.onclick = () => publishNovelById(btn.dataset.libPublish));
+  $$('.lib-tag', list).forEach(tag => tag.onclick = () => {
+    libraryTagFilter = tag.dataset.tag.toLowerCase();
+    renderLibrary();
+  });
+}
+
+/* ---------- Действия с новеллами ---------- */
+function playNovelFromLibrary(id) {
+  const source = libraryTab === 'public' ? PUBLIC_NOVELS : MY_NOVELS;
+  const novel = source.find(n => n.id === id);
+  if (!novel) return;
+
+  // Восстановим project (для общих, из Supabase, он может быть в поле data или project)
+  const projectData = novel.project || novel.data || null;
+  if (!projectData) {
+    toast('У новеллы нет данных проекта');
+    return;
+  }
+  PROJECT = normalizeProject(JSON.parse(JSON.stringify(projectData)));
+  CURRENT_SCENE_ID = PROJECT.scenes[0] ? PROJECT.scenes[0].id : null;
+  editingNovelId = null;
+
+  if (libraryTab === 'public') {
+    novel.plays = (novel.plays || 0) + 1;
+    if (supabaseEnabled() && novel.remote_id) {
+      incrementPlaysInSupabase(novel);
+    } else {
+      saveLibrary();
+    }
+  }
+
+  if (PROFILE.loggedIn) logAction(`Начал(а) играть «${PROJECT.meta.title}»`);
+  showScreen('player');
+}
+
+function editNovelFromLibrary(id) {
+  const novel = MY_NOVELS.find(n => n.id === id);
+  if (!novel) return;
+  PROJECT = normalizeProject(JSON.parse(JSON.stringify(novel.project)));
+  CURRENT_SCENE_ID = PROJECT.scenes[0] ? PROJECT.scenes[0].id : null;
+  editingSceneId = CURRENT_SCENE_ID;
+  editingNovelId = id;
+  saveProject(true);
+  showScreen('author');
+}
+
+function deleteNovelFromLibrary(id) {
+  if (!confirm('Удалить новеллу из библиотеки безвозвратно?')) return;
+  const idx = MY_NOVELS.findIndex(n => n.id === id);
+  if (idx === -1) return;
+  const title = MY_NOVELS[idx].title;
+  MY_NOVELS.splice(idx, 1);
+  saveLibrary();
+  if (PROFILE.loggedIn) logAction(`Удалил(а) новеллу «${title}»`);
+  if (editingNovelId === id) editingNovelId = null;
+  renderLibrary();
+  toast('Удалено');
+}
+
+function createNewNovel() {
+  const id = uid('novel');
+  const p = normalizeProject(demoProject());
+  p.meta.title = 'Новая новелла';
+  p.meta.author = PROFILE.loggedIn ? PROFILE.name : 'Автор';
+  p.meta.description = '';
+  p.meta.tags = [];
+  p.meta.rpgEnabled = true;
+  p.scenes = [
+    {
+      id: 's1', title: 'Начало', speaker: 'Рассказчик',
+      text: 'Текст первой сцены...',
+      bg: { mode: 'ai', prompt: '', url: '', dataUrl: '' },
+      portrait: { mode: 'ai', prompt: '', url: '', dataUrl: '' },
+      isEnding: false, endingType: 'none',
+      choices: [], nextScene: 'end1', useNextButton: true
+    },
+    {
+      id: 'end1', title: 'Концовка', speaker: 'Рассказчик',
+      text: 'Конец истории.',
+      bg: { mode: 'ai', prompt: '', url: '', dataUrl: '' },
+      portrait: { mode: 'ai', prompt: '', url: '', dataUrl: '' },
+      isEnding: true, endingType: 'good', choices: []
+    }
+  ];
+  p.meta.startScene = 's1';
+  p.stats = [
+    { id: 'hp', name: 'Здоровье', value: 50, max: 100 },
+    { id: 'wit', name: 'Смекалка', value: 10, max: 50 }
+  ];
+
+  const novel = {
+    id, title: p.meta.title, author: p.meta.author, description: p.meta.description,
+    tags: [], scenesCount: p.scenes.length, updatedAt: Date.now(), project: p
+  };
+  MY_NOVELS.push(novel);
+  saveLibrary();
+
+  PROJECT = p;
+  CURRENT_SCENE_ID = PROJECT.scenes[0].id;
+  editingSceneId = CURRENT_SCENE_ID;
+  editingNovelId = id;
+  saveProject(true);
+
+  if (PROFILE.loggedIn) logAction(`Создал(а) новеллу «${p.meta.title}»`);
+  showScreen('author');
+  toast('Создана новая новелла');
+}
+
+/* ============================================================
+   ПУБЛИКАЦИЯ (ЛОКАЛЬНО + SUPABASE)
+   ============================================================ */
+function publishCurrentNovel() {
+  if (!PROJECT || !PROJECT.meta.title) { toast('Сначала создайте новеллу'); return; }
+
+  const title = PROJECT.meta.title;
+  const author = PROJECT.meta.author || (PROFILE.loggedIn ? PROFILE.name : 'Аноним');
+
+  if (supabaseEnabled()) {
+    publishToSupabase(PROJECT, author);
+  } else {
+    publishLocally(PROJECT, author);
+  }
+}
+
+function publishNovelById(id) {
+  const novel = MY_NOVELS.find(n => n.id === id);
+  if (!novel) return;
+  const p = normalizeProject(JSON.parse(JSON.stringify(novel.project)));
+  const author = p.meta.author || (PROFILE.loggedIn ? PROFILE.name : 'Аноним');
+  if (supabaseEnabled()) {
+    publishToSupabase(p, author);
+  } else {
+    publishLocally(p, author);
+  }
+}
+
+function publishLocally(project, author) {
+  const title = project.meta.title || 'Без названия';
+  const existingIdx = PUBLIC_NOVELS.findIndex(n =>
+    n.title === title && n.author === author
+  );
+
+  const novel = {
+    id: existingIdx >= 0 ? PUBLIC_NOVELS[existingIdx].id : uid('pub'),
+    title,
+    author,
+    description: project.meta.description || '',
+    tags: Array.isArray(project.meta.tags) ? project.meta.tags.slice() : [],
+    scenesCount: project.scenes.length,
+    updatedAt: Date.now(),
+    plays: existingIdx >= 0 ? (PUBLIC_NOVELS[existingIdx].plays || 0) : 0,
+    project: JSON.parse(JSON.stringify(project))
+  };
+
+  if (existingIdx >= 0) PUBLIC_NOVELS[existingIdx] = novel;
+  else PUBLIC_NOVELS.push(novel);
+
+  saveLibrary();
+  if (PROFILE.loggedIn) logAction(`Опубликовал(а) новеллу «${title}» в общую библиотеку`);
+  toast('🌐 Опубликовано в общую библиотеку (локально)');
+  renderLibrary();
+}
+
+async function publishToSupabase(project, author) {
+  const title = project.meta.title || 'Без названия';
+  const novelId = editingNovelId || uid('novel');
+
+  const payload = {
+    novel_id: novelId,
+    title: title,
+    author: author,
+    description: project.meta.description || '',
+    tags: Array.isArray(project.meta.tags) ? project.meta.tags : [],
+    scenes_count: project.scenes.length,
+    project_data: project,
+    updated_at: new Date().toISOString(),
+    plays: 0
+  };
+
+  try {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/public_novels`, {
+      method: 'POST',
+      headers: supabaseHeaders({ 'Prefer': 'resolution=merge-duplicates' }),
+      body: JSON.stringify(payload)
+    });
+    if (!res.ok) {
+      const txt = await res.text().catch(() => '');
+      throw new Error('HTTP ' + res.status + ' ' + txt.slice(0, 120));
+    }
+    if (PROFILE.loggedIn) logAction(`Опубликовал(а) новеллу «${title}» в облачную библиотеку`);
+    toast('🌐 Опубликовано в облачную библиотеку');
+    // Обновим локальный кэш и загрузим с сервера
+    PUBLIC_NOVELS._loadedFromSupabase = false;
+    fetchPublicLibraryFromSupabase();
+    renderLibrary();
+  } catch (e) {
+    console.error('Supabase publish error:', e);
+    toast('⚠ Ошибка публикации: ' + e.message);
+  }
+}
+
+async function fetchPublicLibraryFromSupabase() {
+  if (!supabaseEnabled()) {
+    PUBLIC_NOVELS._loadedFromSupabase = true;
+    return;
+  }
+  try {
+    const res = await fetch(
+      `${SUPABASE_URL}/rest/v1/public_novels?select=*&order=updated_at.desc`,
+      { headers: supabaseHeaders() }
+    );
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const rows = await res.json();
+    if (!Array.isArray(rows)) throw new Error('Неверный ответ');
+
+    PUBLIC_NOVELS = rows.map(r => ({
+      id: r.novel_id || r.id || uid('pub'),
+      remote_id: r.id || null,
+      title: r.title || 'Без названия',
+      author: r.author || 'Аноним',
+      description: r.description || '',
+      tags: Array.isArray(r.tags) ? r.tags : [],
+      scenesCount: r.scenes_count || 0,
+      updatedAt: r.updated_at ? new Date(r.updated_at).getTime() : Date.now(),
+      plays: r.plays || 0,
+      project: r.project_data || r.project || null
+    }));
+    PUBLIC_NOVELS._loadedFromSupabase = true;
+    writeJson(LIBRARY_PUBLIC_KEY, PUBLIC_NOVELS.filter(n => n && n.title));
+    renderLibrary();
+  } catch (e) {
+    console.warn('Supabase fetch error:', e);
+    toast('⚠ Не удалось загрузить общую библиотеку, показан локальный кэш');
+    PUBLIC_NOVELS._loadedFromSupabase = true;
+  }
+}
+
+async function incrementPlaysInSupabase(novel) {
+  if (!supabaseEnabled() || !novel.remote_id) return;
+  try {
+    const res = await fetch(
+      `${SUPABASE_URL}/rest/v1/public_novels?id=eq.${encodeURIComponent(novel.remote_id)}`,
+      {
+        method: 'PATCH',
+        headers: supabaseHeaders({ 'Prefer': 'return=minimal' }),
+        body: JSON.stringify({ plays: (novel.plays || 0) })
+      }
+    );
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+  } catch (e) {
+    console.warn('Supabase plays increment error:', e);
+  }
+}
+
+/* ============================================================
+   ПРОФИЛЬ
+   ============================================================ */
+function renderProfile() {
+  const isLogged = PROFILE.loggedIn;
+  const name = isLogged ? PROFILE.name : 'Гость';
+  const initial = isLogged ? (name[0] || '?').toUpperCase() : '?';
+
+  $('#profileAvatar').textContent = initial;
+  $('#profileName').textContent = isLogged ? name : 'Гость';
+  $('#profileSub').textContent = isLogged
+    ? 'Профиль сохранён локально в браузере'
+    : 'Войдите, чтобы сохранять новеллы и историю действий';
+
+  const actionsEl = $('#profileActions');
+  if (isLogged) {
+    actionsEl.innerHTML = `<button class="btn small danger" id="btnLogout">Выйти</button>`;
+    const btn = $('#btnLogout');
+    if (btn) btn.onclick = () => {
+      PROFILE = { loggedIn: false, name: '' };
+      saveProfile();
+      refreshUserUI();
+      renderProfile();
+      toast('Вы вышли из профиля');
+    };
+  } else {
+    actionsEl.innerHTML = `<button class="btn small primary" id="btnLoginProfile">Войти</button>`;
+    const btn = $('#btnLoginProfile');
+    if (btn) btn.onclick = openLoginModal;
+  }
+
+  const novelsEl = $('#profileNovels');
+  const countEl = $('#profileNovelsCount');
+  countEl.textContent = MY_NOVELS.length;
+
+  if (!MY_NOVELS.length) {
+    novelsEl.innerHTML = `<div class="profile-empty">У вас пока нет новелл. Создайте первую в редакторе.</div>`;
+  } else {
+    novelsEl.innerHTML = '';
+    MY_NOVELS.slice().sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).forEach(novel => {
+      const item = document.createElement('div');
+      item.className = 'profile-item';
+      item.innerHTML = `
+        <div class="pi-info">
+          <div class="pi-title">${escapeHtml(novel.title || 'Без названия')}</div>
+          <div class="pi-sub">${novel.scenesCount} ${plural(novel.scenesCount, ['сцена', 'сцены', 'сцен'])} · ${formatDate(novel.updatedAt)}</div>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button class="btn small primary" data-prof-play="${novel.id}">▶ Играть</button>
+          <button class="btn small" data-prof-edit="${novel.id}">✎</button>
+          <button class="btn small publish" data-prof-publish="${novel.id}">🌐</button>
+        </div>`;
+      novelsEl.appendChild(item);
+    });
+
+    $$('[data-prof-play]', novelsEl).forEach(btn => btn.onclick = () => {
+      libraryTab = 'my';
+      playNovelFromLibrary(btn.dataset.profPlay);
+    });
+    $$('[data-prof-edit]', novelsEl).forEach(btn => btn.onclick = () => editNovelFromLibrary(btn.dataset.profEdit));
+    $$('[data-prof-publish]', novelsEl).forEach(btn => btn.onclick = () => {
+      publishNovelById(btn.dataset.profPublish);
+      renderProfile();
+    });
+  }
+
+  const logEl = $('#profileLog');
+  if (!ACTION_LOG.length) {
+    logEl.innerHTML = `<div class="profile-empty">Действий пока нет.</div>`;
+  } else {
+    logEl.innerHTML = '';
+    ACTION_LOG.slice().reverse().slice(0, 50).forEach(entry => {
+      const item = document.createElement('div');
+      item.className = 'profile-log-item';
+      item.innerHTML = `
+        <span class="log-time">${formatDate(entry.ts)}</span>
+        <span>${escapeHtml(entry.text)}</span>`;
+      logEl.appendChild(item);
+    });
+  }
+}
+
+/* ---------- Модалка входа ---------- */
+function openLoginModal() {
+  const modal = $('#loginModal');
+  if (!modal) return;
+  modal.classList.add('show');
+  const inp = $('#loginInput');
+  if (inp) { inp.value = PROFILE.name || ''; setTimeout(() => inp.focus(), 50); }
+}
+function closeLoginModal() {
+  const modal = $('#loginModal');
+  if (modal) modal.classList.remove('show');
+}
+function confirmLogin() {
+  const inp = $('#loginInput');
+  const name = (inp.value || '').trim();
+  if (!name || name.length < 2) { toast('Введите имя (минимум 2 символа)'); inp.focus(); return; }
+  PROFILE = { loggedIn: true, name: name };
+  saveProfile();
+  logAction(`Вошёл(ла) в профиль как «${name}»`);
+  refreshUserUI();
+  closeLoginModal();
+  toast('✓ Добро пожаловать, ' + name);
+  if (currentScreen === 'profile') renderProfile();
+}
+
+function refreshUserUI() {
+  const area = $('#userArea');
+  if (!area) return;
+  if (PROFILE.loggedIn) {
+    const initial = (PROFILE.name[0] || '?').toUpperCase();
+    area.innerHTML = `
+      <span class="user-chip" id="userChip" title="Профиль">
+        <span class="avatar">${escapeHtml(initial)}</span>
+        ${escapeHtml(PROFILE.name)}
+      </span>`;
+    const chip = $('#userChip');
+    if (chip) chip.onclick = () => showScreen('profile');
+  } else {
+    area.innerHTML = `<button class="btn small primary" id="btnLogin">👤 Профиль</button>`;
+    const btn = $('#btnLogin');
+    if (btn) btn.onclick = openLoginModal;
+  }
+}
+
+/* ============================================================
+   НАВИГАЦИЯ
+   ============================================================ */
+let currentScreen = 'title';
+
+function showScreen(name) {
+  $$('.screen').forEach(s => s.classList.remove('active'));
+  const map = {
+    title: '#titleScreen',
+    player: '#playerScreen',
+    author: '#authorScreen',
+    library: '#libraryScreen',
+    profile: '#profileScreen'
+  };
+  const el = $(map[name]);
+  if (el) el.classList.add('active');
+  currentScreen = name;
+
+  if (name === 'title') renderTitle();
+  else if (name === 'player') startPlayer();
+  else if (name === 'author') renderAuthor();
+  else if (name === 'library') renderLibrary();
+  else if (name === 'profile') renderProfile();
+}
+
+/* ============================================================
+   ИНИЦИАЛИЗАЦИЯ
+   ============================================================ */
+function init() {
+  loadProfile();
+  loadLibrary();
+  PROJECT = loadProject();
+  aiApiKey = localStorage.getItem(AI_KEY) || '';
+  CURRENT_SCENE_ID = PROJECT.scenes[0] ? PROJECT.scenes[0].id : null;
+  editingSceneId = CURRENT_SCENE_ID;
+
+  $('#navPlayer').onclick = () => showScreen('player');
+  $('#navAuthor').onclick = () => showScreen('author');
+  $('#navLibrary').onclick = () => showScreen('library');
+
+  $('#titleStart').onclick = () => showScreen('player');
+  $('#titleEditor').onclick = () => showScreen('author');
+
+  $('#btnAddScene').onclick = addScene;
+  $('#btnExport').onclick = exportProject;
+  $('#btnImport').onclick = () => $('#fileImport').click();
+  $('#fileImport').onchange = e => {
+    const f = e.target.files[0];
+    if (f) importProjectFile(f);
+    e.target.value = '';
+  };
+  $('#btnResetDemo').onclick = resetToDemo;
+
+  // Новые кнопки редактора
+  const btnSave = $('#btnSaveToLibrary');
+  if (btnSave) btnSave.onclick = saveToLibrary;
+  const btnPub = $('#btnPublishFromEditor');
+  if (btnPub) btnPub.onclick = publishCurrentNovel;
+
+  // Библиотека
+  $$('.lib-tab').forEach(t => t.onclick = () => {
+    libraryTab = t.dataset.libTab;
+    libraryTagFilter = '';
+    renderLibrary();
+  });
+  const searchInput = $('#libSearchInput');
+  if (searchInput) searchInput.oninput = e => {
+    librarySearch = e.target.value;
+    renderLibraryList();
+  };
+  const libNew = $('#libNew');
+  if (libNew) libNew.onclick = createNewNovel;
+
+  // Модалка входа
+  const loginConfirm = $('#loginConfirm');
+  if (loginConfirm) loginConfirm.onclick = confirmLogin;
+  const loginCancel = $('#loginCancel');
+  if (loginCancel) loginCancel.onclick = closeLoginModal;
+  const loginInput = $('#loginInput');
+  if (loginInput) loginInput.onkeydown = e => { if (e.key === 'Enter') confirmLogin(); };
+  const modal = $('#loginModal');
+  if (modal) modal.onclick = e => { if (e.target === modal) closeLoginModal(); };
+
+  // Рестарт из финала
+  $('#btnRestart').onclick = () => {
+    const eb = $('#endBanner');
+    if (eb) eb.classList.remove('show');
+    showScreen('title');
+  };
+
+  // Скрываем портрет по умолчанию
+  const portrait = $('#portrait');
+  if (portrait) portrait.style.display = 'none';
+
+  refreshUserUI();
+  renderTitle();
+  showScreen('title');
+
+  // Если Supabase включён — попробуем подтянуть общую библиотеку в фоне
+  if (supabaseEnabled()) {
+    fetchPublicLibraryFromSupabase();
+  }
+}
+
+document.addEventListener('DOMContentLoaded', init);
